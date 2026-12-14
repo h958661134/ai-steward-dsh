@@ -2,6 +2,10 @@ window.__ModuleLoader__.load({
   id: 'dsh-plugin-ai-steward',
   factory(require) {
     const React = require('react')
+    // The desktop runtime exposes ui-primitives alongside React. Older web
+    // compositions can use the same shadow-root controls as the preview.
+    let Button
+    try { ({ Button } = require('@deepseek-ai/dsh-client-ui-primitives')) } catch {}
     async function request(action, args, signal) {
       const res = await fetch('/api/dsh-plugin-ai-steward/' + action, {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -14,10 +18,21 @@ window.__ModuleLoader__.load({
     }
     function Panel() {
       const ref = React.useRef(null)
-      React.useEffect(() => mount(ref.current, request), [])
+      const [page,setPage] = React.useState(0)
+      const bridge = React.useRef({ setPage })
+      React.useEffect(() => mount(ref.current, request, false, bridge.current), [])
+      const pages = Button && React.createElement('div', {
+        slot:'pages', role:'group', 'aria-label':'AI 管家',
+        style:{display:'flex',gap:2,alignItems:'center',flexShrink:0}
+      }, names.map((label,i) => React.createElement(Button,{
+        key:i, size:'sm', variant:'ghost', 'aria-pressed':page===i,
+        style:{fontSize:13,paddingInline:7,fontWeight:page===i?600:400,
+          background:page===i?'var(--dsw-alias-interactive-bg-hover)':undefined},
+        onClick:() => bridge.current.switchPage?.(i)
+      },label)))
       return React.createElement('div', { ref, style: {
         height: '100%', width: '100%', minWidth: 0, minHeight: 0, overflow: 'hidden'
-      } })
+      } }, pages)
     }
     function Library({ size = 16 }) {
       return React.createElement('svg', { width: size, height: size, viewBox: '0 0 20 20',
