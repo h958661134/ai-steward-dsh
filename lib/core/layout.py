@@ -79,7 +79,7 @@ def choices(root,cfg,records,pins):
             while len(parts)>floor and counts[tuple(parts)]<limit:
                 parts.pop()
         filename = Path(r["path"]).name
-        dest = root.joinpath(*parts,filename)
+        dest = root.joinpath(m.RAW,*parts,filename)
         if dest in used and filename=="上下文卡.md":
             dest = dest.with_name(rid+".md")
         require(dest.resolve()==dest and dest not in used,"目标路径冲突或经过链接")
@@ -126,6 +126,11 @@ def relocate(root,records,paths):
     if not moves:
         return
     require(not any(x.exists() for x in moves.values()),"目标已存在，拒绝覆盖")
+    # 旧路径通过稳定 ID 追到最新位置。先落盘，移动中断后 recover 可接续。
+    aliases = root/m.INBOX/"legacy-paths.json"
+    old_paths = st.read_json(aliases,{})
+    old_paths.update({r["path"]:r["id"] for r in records if root/r["path"] in moves and Path(r["path"]).parts[0]!=m.RAW})
+    m.save(aliases,old_paths)
     edits = {}
     for src in root.rglob("*.md"):
         if src.name=="INDEX.md" or m.INBOX in src.relative_to(root).parts:
@@ -137,6 +142,10 @@ def relocate(root,records,paths):
             if not url or url.startswith(("/","\\")) or ":" in url:
                 return match[0]
             target = (src.parent/unquote(url)).resolve()
+            if root in target.parents and target.relative_to(root).parts[0] in ("projects","_global") and (
+                    target.is_dir() or target.name=="INDEX.md"):
+                target = root/m.RAW/target.relative_to(root)
+                return "]("+rel(dst,target)+mark+frag+")"
             if root not in target.parents or (target not in moves and src==dst):
                 return match[0]
             return "]("+rel(dst,moves.get(target,target))+mark+frag+")"
@@ -173,8 +182,10 @@ def relocate(root,records,paths):
         if root/r["path"] in edits:
             r["body"] = m.parse(root/r["path"])["body"]
     for src in moves:
+        if root/m.RAW not in src.parents:
+            continue
         d = src.parent
-        while d not in (root,root/"projects",root/"_global") and d.exists():
+        while d not in (root,root/m.RAW) and d.exists():
             if any(x.name!="INDEX.md" for x in d.iterdir()):
                 break
             (d/"INDEX.md").unlink(missing_ok=True)
@@ -182,16 +193,44 @@ def relocate(root,records,paths):
             d = d.parent
 
 
+def front(root):
+    index = root/"INDEX.md"
+    lines = ["# 个人经验库",""]
+    if (root/"总览.md").is_file():
+        lines.append("- [总览](总览.md)")
+    if (root/"手册/INDEX.md").is_file():
+        lines.append("- [手册](手册/INDEX.md)")
+    lines.extend(["","## 归档","",f"- [原始记录]({m.RAW}/INDEX.md)"])
+    if (root/m.RAW/"旧路径.md").is_file():
+        lines.append(f"- [旧路径查询]({m.RAW}/旧路径.md)")
+    m.write(index,"\n".join(lines)+"\n")
+
+
 def sync(root,records):
     cfg = st.read_json(root/"_config.json")
     pins = st.read_json(root/m.INBOX/"pins.json",{})
     paths = choices(root,cfg,records,pins)
     relocate(root,records,paths)
+    # 中断恢复及空库可能还留有旧版自动生成的索引。保留任何额外资料。
+    for name in ("projects","_global"):
+        old = root/name
+        if old.exists():
+            require(old.resolve()==old,"旧目录不能为链接")
+            for d in [*sorted((p for p in old.rglob("*") if p.is_dir()),reverse=True),old]:
+                index = d/"INDEX.md"
+                require(index.resolve()==index,"旧索引路径经过链接")
+                if index.is_file() and index.read_text(encoding="utf8").startswith("# "+d.name+"\n") and not any(
+                        child!=index for child in d.iterdir()):
+                    index.unlink()
+                if not any(d.iterdir()):
+                    d.rmdir()
+    raw = root/m.RAW
+    require(raw.resolve()==raw,"原始记录目录不能是链接")
     nodes = defaultdict(list)
     children = defaultdict(set)
-    for base in (root/"projects", root/"_global"):
+    for base in (raw/"projects", raw/"_global"):
         nodes[base]
-        children[root].add(base)
+        children[raw].add(base)
         for d in base.rglob("*"):
             if d.is_dir():
                 require(d.resolve()==d,"不支持链接目录")
@@ -199,25 +238,25 @@ def sync(root,records):
                 children[d.parent].add(d)
     for r in records:
         d = (root/r["path"]).parent
-        while d!=root:
+        while d!=raw:
             nodes[d].append(r)
             d = d.parent
     notes = []
     mode,_ = options(cfg)
-    for d in sorted([root,*nodes]):
+    for d in sorted([raw,*nodes]):
         index = d/"INDEX.md"
-        lines = ["# "+("个人经验库" if d==root else d.name),""]
+        lines = ["# "+("原始记录" if d==raw else d.name),""]
         subs = sorted(children[d])
         for child in subs:
             lines.append(f"- [{child.name}]({rel(index,child/'INDEX.md')}) · {len(nodes[child])} 条")
-        depth = len(d.relative_to(root).parts)
+        depth = len(d.relative_to(raw).parts)
         # 不建议合并两个代码仓。
-        if d!=root and (root/"_global"==d or root/"_global" in d.parents or
+        if d!=raw and (raw/"_global"==d or raw/"_global" in d.parents or
                         depth!=(1 if mode=="repo-first" else 2)):
             for a,b in combinations(subs,2):
                 if SequenceMatcher(None,a.name,b.name).ratio()>=0.60:
                     notes.append(f'{d.relative_to(root).as_posix()} 下的 {a.name} 和 {b.name}')
-        if d==root:
+        if d==raw:
             lines.extend(["","## 高频模板",""])
             for title,n in Counter(r["title"] for r in records if r["type"]=="模板"
                                    and not r["source"].startswith("merge-")).most_common(10):
@@ -228,6 +267,16 @@ def sync(root,records):
                     lines.append(f'- [{r["id"]}]({rel(index,root/r["path"])}) {r["date"]} '
                                  f'{r["type"]} / {r["status"]} · {r["title"]} · '+ "、".join(r["tags"]))
         m.write(index,"\n".join(lines)+"\n")
+    aliases = st.read_json(root/m.INBOX/"legacy-paths.json",{})
+    if aliases:
+        current = {r["id"]:r for r in records}
+        lookup = raw/"旧路径.md"
+        lines = ["# 旧路径查询","","按旧相对路径查找当前原始记录。",""]
+        for old,rid in sorted(aliases.items()):
+            if rid in current:
+                lines.append(f'- [{old}]({rel(lookup,root/current[rid]["path"])})')
+        m.write(lookup,"\n".join(lines)+"\n")
+    front(root)
     m.write(root/"目录合并建议.md","# 同层近似目录，确认前不合并\n\n"+"".join("- "+x+"\n" for x in notes))
     m.save(root/m.INBOX/"layout-alerts.json",[f"有 {len(notes)} 对近似目录，见目录合并建议.md"] if notes else [])
 

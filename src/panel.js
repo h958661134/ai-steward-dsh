@@ -28,12 +28,22 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({
 })[ch])
 const tool = (key, label, glyph = key) => '<button class="tool" data-act="' + key +
   '" title="' + label + '" aria-label="' + label + '">' + icon(glyph) + '</button>'
-const names = ['经验库', '待确认', '白盒自评']
+const names = ['经验手册', '待确认', '白盒自评']
 const failures = {
-  STALE: '批次或来源已变更，请重新核对',
+  STALE: '批次或来源已变更，请刷新并核对手册',
   INVALID_LIBRARY: '经验库未初始化或格式异常', DENIED: '请求被拒绝', BUSY: '核心繁忙',
   ACCESS_DENIED: '无权读取经验库', TIMEOUT: '读取超时', NOT_FOUND: '条目已移除',
   INCOMPATIBLE: '核心版本不兼容', CLI_FAILED: 'Python 调用失败', RELOCATING: '目录移动未完成'
+}
+
+const sections = [
+  ['trigger','现象与触发条件'],['cause','根因'],['steps','解决步骤'],
+  ['verify','怎样验证'],['pitfall','踩过的坑'],['scope','适用范围与版本']
+]
+function pageText(r) {
+  return [r.title,r.summary,...sections.map(([k,name]) => name + '\n' +
+    (k==='steps' ? r.steps.map((s,i) => (i+1)+'. '+s).join('\n') : r[k])),
+    '出现次数\n'+r.count+' 次','来源会话\n'+r.sources.map(s=>s.source).join('\n')].join('\n\n')
 }
 
 function pendingRows(data) {
@@ -59,10 +69,10 @@ function mount(host, api, standalone = false) {
   const root = host.shadowRoot || host.attachShadow({mode:'open'})
   root.innerHTML = `<style>${css}</style>
     <div class="app">
-      <header><label>${icon('search')}<input type="search" aria-label="搜索" maxlength="240" placeholder="搜索经验、仓库或来源" autocomplete="off"><kbd>Ctrl + K</kbd></label></header>
+      <header><label>${icon('search')}<input type="search" aria-label="搜索" maxlength="240" placeholder="搜索问题、结论、步骤或仓库" autocomplete="off"><kbd>Ctrl + K</kbd></label></header>
       <main><nav></nav>
         <section><div class="bar listbar">${tool('menu','目录')}<b></b><small></small>
-          ${tool('sort','切换日期顺序')}${tool('reload','刷新')}</div>
+          ${tool('sort','切换排序方向')}${tool('reload','刷新')}</div>
           <div class="rows" role="listbox" aria-label="条目" tabindex="0"></div></section>
         <article tabindex="-1"></article>
       </main>
@@ -83,7 +93,7 @@ function mount(host, api, standalone = false) {
     return value.split(re).map((part,i) => i%2 ? '<mark>'+esc(part)+'</mark>' : esc(part)).join('')
   }
   const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b)
-  const title = () => Object.values(filters).join(' / ') || (page ? names[page] : '全部经验')
+  const title = () => Object.values(filters).join(' / ') || (page ? names[page] : '全部手册')
   const message = error => '<div class="empty" role="alert">' +
     (failures[error.message] || '读取失败') + '<button data-act="reload">重试</button></div>'
   function status() {
@@ -133,12 +143,20 @@ function mount(host, api, standalone = false) {
     $('.listbar b').textContent = title()
     $('.listbar small').textContent = items.length
     $('.listbar [data-act=sort]').classList.toggle('asc', ascending)
+    const sort = $('.listbar [data-act=sort]')
+    sort.title = sort.ariaLabel = page ? '切换顺序' : ascending ? '按出现次数从高到低' : '按出现次数从低到高'
+    const empty = !page && !meta.ready ? '还没有手册。请让 AI 管家重整经验手册，再刷新此页。' :
+      input.value ? '没有匹配的问题' : '暂无条目'
     rows.innerHTML = (notice ? '<div role="status">'+esc(notice)+'</div>' : '') + (items.map((r,i) => {
       const glyph = ({排障:'bug',验证:'verify',设计:'design',研发:'code'})[r.task] || 'doc'
+      if (!page) return `<div role="option" class="lesson" aria-selected="${i===index}" id="row${i}" data-row="${i}" title="${esc(r.title+' · '+r.summary)}">
+        <div class="question">${highlight(r.title)}</div><div class="frequency">${r.count} 次</div>
+        <div class="summary">${highlight(r.summary)}</div>
+        <div class="trail">${highlight(r.project)} · ${highlight(r.sub)}</div></div>`
       return `<div role="option" aria-selected="${i===index}" id="row${i}" data-row="${i}" title="${esc(r.title)}">
         ${icon(glyph)}<span>${highlight(r.title)}</span><small>${highlight(r.stale?'已过期':page?r.task:r.project)}</small>
         <time title="${esc(r.date)}">${esc(r.date.slice(5) || r.id.slice(0,5))}</time></div>`
-    }).join('') || '<div class="empty">暂无条目</div>')
+    }).join('') || '<div class="empty">'+empty+'</div>')
     notice = ''
     select(index)
   }
@@ -179,7 +197,48 @@ function mount(host, api, standalone = false) {
     else show()
   }
 
+  function renderPage(r) {
+    const body = sections.map(([key,label]) =>
+      '<h3>'+label+'</h3>' + (key==='steps' ?
+        '<ol>'+r.steps.map(s=>'<li>'+highlight(s)+'</li>').join('')+'</ol>' : '<p>'+highlight(r[key])+'</p>')
+    ).join('')
+    const sources = r.sources.map((s,i)=>`<div class="citation">
+      <div class="refline"><button data-source="${i}" aria-expanded="false">${icon('right')}<span>${esc(s.source)}</span>
+        <time>${esc(s.date)}</time></button>${tool('cite','复制来源','copy')}</div>
+      <div class="original" hidden></div></div>`).join('')
+    article.innerHTML = `<div class="bar">${tool('back','返回列表')}<b>${esc(r.project+' / '+r.task+' / '+r.sub)}</b>
+      ${tool('copy','复制手册页')}${tool('prev','上一条','up')}${tool('next','下一条','down')}</div>
+      <div class="content lesson-body">
+        <h2>${highlight(r.title)}</h2>
+        <div class="when">出现 ${r.count} 次 · 最近一次 ${esc(r.date)}</div>
+        <div class="conclusion">${highlight(r.summary)}</div>${body}
+        <h3 class="references">来源会话</h3>${sources}
+      </div>`
+    $('[data-act=prev]').disabled = !index
+    $('[data-act=next]').disabled = index === items.length - 1
+  }
+
+  async function toggleSource(el) {
+    const target = el.closest('.citation').querySelector('.original')
+    target.hidden = !target.hidden
+    el.setAttribute('aria-expanded',String(!target.hidden))
+    if (target.hidden || target.dataset.loaded) return
+    const signal = detail.signal
+    const ref = active.sources[+el.dataset.source]
+    target.textContent = '读取中…'
+    try {
+      const {entry} = await api('source',{id:active.id,record:ref.id},signal)
+      if (signal.aborted) return
+      target.innerHTML = '<strong>'+esc(entry.title)+'</strong><p>'+esc(entry.body)+'</p>' +
+        entry.evidence.map(v=>'<code>'+esc(v)+'</code>').join('')
+      target.dataset.loaded = '1'
+    } catch (err) {
+      if (!signal.aborted) target.textContent = failures[err.message] || '暂时无法读取，收起后重试'
+    }
+  }
+
   function renderDetail(r) {
+    if (!page) return renderPage(r)
     const status = ({confirmed:'已确认',auto:'自动归档',stale:'已过期',merged:'已合并'})[r.status]
     const fields = r.library ? [['状态',r.stale ? '已过期' : '待确认']] :
       [['代码仓',r.project],['分类',[r.task,r.sub].filter(Boolean).join(' / ')],
@@ -251,7 +310,7 @@ function mount(host, api, standalone = false) {
     const leaving = page===1 && !standalone && i===0
     if (page!==i) { input.value = ''; ascending = false }
     page = i
-    input.placeholder = ['搜索经验、仓库或来源','搜索待确认','搜索白盒自评'][page]
+    input.placeholder = ['搜索问题、结论、步骤或仓库','搜索待确认','搜索白盒自评'][page]
     filters = path
     navigation()
     refresh(leaving)
@@ -294,6 +353,7 @@ function mount(host, api, standalone = false) {
         return
       }
     }
+    if (!page && el.dataset.source !== undefined) return toggleSource(el)
     if (p !== undefined) return switchTo(+p)
     if (folder !== undefined) {
       open.add(JSON.stringify(branches[folder]))
@@ -320,7 +380,8 @@ function mount(host, api, standalone = false) {
     }
     if ((act === 'copy' || act === 'cite') && active) {
       try {
-        await navigator.clipboard.writeText(act === 'cite' ? el.previousElementSibling.textContent :
+        await navigator.clipboard.writeText(act === 'cite' ? (page ? el.previousElementSibling.textContent :
+          el.previousElementSibling.querySelector('span').textContent) : !page ? pageText(active) :
           [active.title,active.body,active.source,...active.evidence].join('\n'))
         el.innerHTML = icon('tick')
         setTimeout(()=>el.innerHTML=icon('copy'),1300)

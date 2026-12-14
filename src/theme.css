@@ -141,3 +141,30 @@ footer span:last-child{border-left:1px solid var(--border);padding-left:10px}
   .listbar{padding:0 4px}
   .content{padding:14px}
 }
+/* 手册列表与正文 */
+[role=option].lesson{height:auto;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;
+  gap:4px 12px;padding-block:13px;border-bottom-color:var(--border)}
+.question{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.frequency{font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
+.summary,.trail{grid-column:1/-1;overflow-wrap:anywhere}
+.summary{color:var(--muted);line-height:1.65}
+.trail,.when{font-size:12px;color:var(--hint)}
+.trail{padding-top:2px}
+[role=option].lesson[aria-selected=true]:hover{background:var(--select)}
+article .bar b{font-weight:400;color:var(--muted);margin-right:auto}
+article .bar{z-index:1}
+.lesson-body{line-height:1.78}
+.lesson-body h2{margin:0 0 5px;font-size:21px}
+.conclusion{border-left:3px solid var(--accent);padding:10px 14px;margin:18px 0;background:var(--soft);font-size:14px}
+.lesson-body h3{border:0;font-size:14px;font-weight:600;color:var(--fg);padding:0;margin:18px 0 4px}
+.lesson-body p,.lesson-body ol{margin:0}
+.lesson-body ol{padding-left:22px}
+.lesson-body li+li{margin-top:5px}
+.lesson-body .references{border-top:1px solid var(--border);padding-top:16px}
+.refline{display:flex;align-items:center;gap:4px}
+[data-source]{flex:1;justify-content:flex-start;color:var(--accent);text-align:left;padding:6px 0}
+[data-source] time{margin-left:auto;flex:none}
+[data-source][aria-expanded=true] svg{transform:rotate(90deg)}
+.original{white-space:pre-wrap;background:var(--soft);padding:10px 14px;border-radius:4px}
+.original code{display:block;color:var(--muted);margin-top:6px}
+.empty{line-height:1.7;text-align:center}

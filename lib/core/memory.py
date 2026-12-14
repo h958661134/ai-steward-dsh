@@ -21,6 +21,7 @@ SKILL = st.SKILL_ROOT
 TYPES = "上下文卡 流程 经验 工作记录 项目经验 决策 AI用法 模板 未决".split()
 FIELDS = "id type project title tags date source evidence status confidence".split()
 INBOX = "_inbox"
+RAW = "_原始记录"
 
 
 def require(ok, message):
@@ -79,7 +80,7 @@ def config(value=None):
     return root, cfg
 
 
-def init(root, sources=None):
+def init(root, sources=None, interactive=False):
     from history import FORMAT
     root = Path(root).expanduser().resolve()
     require(SKILL not in root.parents and root != SKILL, "请选技能目录外的私有目录")
@@ -92,7 +93,7 @@ def init(root, sources=None):
              headless_verified=False, command=[],
              chunk_chars=16000, batch_size=4, metrics=[], layout="repo-first", min_items=2))
     config(root)
-    for d in (INBOX, "projects", "自评", "_global"):
+    for d in (INBOX, RAW, "自评"):
         (root/d).mkdir(parents=True, exist_ok=True)
     with lock(root):
         dimensions = root/"自评/维度.json"
@@ -103,7 +104,7 @@ def init(root, sources=None):
     print("已连接", root, "可多选历史来源 dsh / zcode / export / text。推荐只选已授权且已清理的文本，否则从零开始。建议启用每日整理，见 references/schedule.md")
     if sources:
         import sources as adapters
-        return adapters.start(root,sources)
+        return adapters.start(root,sources,interactive)
 
 
 def clean(obj, cfg):
@@ -122,8 +123,12 @@ def project(cfg, cwd=None, explicit=None):
     if explicit:
         result = aliases.get(explicit, explicit)
     else:
-        p = Path(cwd or os.getcwd()).resolve()
-        base = next((a for a in [p, *p.parents] if (a/".git").exists()), p)
+        # 导出会话的相对目录不能沿技能安装目录向上寻找代码仓。
+        p = Path(cwd or os.getcwd())
+        base = p
+        if p.is_absolute() or p.exists():
+            p = p.resolve()
+            base = next((a for a in [p, *p.parents] if (a/".git").exists()), p)
         result = aliases.get(str(base), aliases.get(base.name, base.name))
     return name(clean(result, cfg))
 
@@ -183,7 +188,7 @@ def render(r):
 
 
 def folder(root, p):
-    path = root/p if p == "_global" else root/"projects"/name(p)
+    path = root/RAW/p if p == "_global" else root/RAW/"projects"/name(p)
     require(path.resolve() == path, "不支持链接项目目录")
     return path
 
@@ -214,13 +219,15 @@ def rows(root):
 
 def read_rows(root):
     found = {}
-    for parent in (root/"_global", root/"projects"):
+    # 只读接口兼容旧目录；仅在写锁下重建索引时迁移。
+    for parent in (root/RAW/"_global", root/RAW/"projects", root/"_global", root/"projects"):
+        require(parent.resolve()==parent,"原始记录目录不能是链接")
         for path in sorted(parent.rglob("*.md")):
             if path.name == "INDEX.md":
                 continue
             require(path.resolve() == path, "库内请勿使用链接")
             r = parse(path)
-            parts = path.relative_to(root).parts
+            parts = path.relative_to(parent.parent).parts
             valid = parts[0]=="_global" if r["project"]=="_global" else (
                 parts[0]=="projects" and r["project"] in parts[1:-1][:2])
             require(valid and r["id"] not in found,
@@ -434,12 +441,12 @@ def log_work(root, work, accepted):
     started = st.parse_time(draft["start"])
     minutes = max(0,(st.now()-started).total_seconds()/60)
     subprocess.run([sys.executable,"-B","-X","utf8",str(SKILL/"scripts/skill_metrics.py"),
-                    "--dir",str(root/".skill-metrics"),"log","--skill-version","2.3",
+                    "--dir",str(root/".skill-metrics"),"log","--skill-version","2.4",
                     "--minutes",str(round(minutes,2)),"--outputs","1","--accepted",accepted,
                     "--no-user-id"],check=True,stdout=subprocess.DEVNULL)
 
 
-def commit(root, cfg, sid, p, day, data, refresh=True):
+def commit(root, cfg, sid, p, day, data, refresh=True, report=None):
     from whitebox import alerts, highlight
     sid = sid_for(sid)
     if excluded(root,sid):
@@ -510,6 +517,8 @@ def commit(root, cfg, sid, p, day, data, refresh=True):
         if failures:
             proposals(root, cfg)
         alerts(root, items)
+    if report is not None:
+        report["entries"] += len(entries)
     msg = f"已归档 {len(entries)} 条：" + ("、".join(r["title"] for r in entries[:3]) or "无新增经验")
     hint = highlight(entries)
     if refresh:
@@ -539,12 +548,23 @@ def undo(root, cfg, batch):
         (root/r["path"]).replace(dest/(r["id"]+".md"))
     save(path, dict(undone=True,task=rec.get("task"),session_key=rec.get("session_key"),
                     segments=rec.get("segments",[])))
+    if re.fullmatch("[0-9a-f]{24}",rec.get("session_key") or ""):
+        cursor = root/INBOX/"cursors"/(rec["session_key"]+".json")
+        saved = st.read_json(cursor,{})
+        if saved.get("open") and rec.get("task")==saved.get("task"):
+            save(cursor,dict(saved,undone=True))
     # evolver 历史不可原地删题，纠错后换独立工作区。
     for work in workspaces:
         if work.exists():
             work.rename(work.with_name("history-"+batch))
     scan_alerts = root/INBOX/"scan-alerts.json"
     save(scan_alerts,[s for s in st.read_json(scan_alerts,[]) if batch not in s])
+    if (root/INBOX/"handbook-pages.json").exists():
+        import handbook
+        try:
+            handbook.prune(root)
+        except (OSError,ValueError,TypeError,KeyError):
+            print("撤销已生效，手册刷新失败，请核对手改内容并重跑 handbook.py。")
     print("已移出索引并保留撤销副本，补扫不会重入。")
 
 
@@ -563,6 +583,7 @@ def main():
     first = sub.add_parser("init",help="连接经验库，可多选已授权的历史来源")
     first.add_argument("directory")
     first.add_argument("--source",action="append",metavar="类型=路径",help="可重复，dsh/zcode/export/text")
+    first.add_argument("--interactive",action="store_true",help="仅限获准的内网当前会话，逐批输出脱敏材料")
     block = sub.add_parser("exclude",help="只留排除摘要，阻止该会话后续归档和补扫")
     block.add_argument("--session",help="来源会话编号，默认用 DSH_SESSION_ID")
     sub.add_parser("index", help="重建各层索引、提示及案例")
@@ -585,7 +606,7 @@ def main():
         parser.add_argument("--project")
     args = cli.parse_args()
     if args.action == "init":
-        return init(args.directory,args.source)
+        return init(args.directory,args.source,args.interactive)
     root,cfg = config(args.root)
     with lock(root):
         if args.action == "exclude":

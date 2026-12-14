@@ -8,7 +8,7 @@ mkdirSync('dist', { recursive: true })
 const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>AI 管家 · 经验库</title>
+<title>AI 管家 · 经验手册</title>
 <style>html,body,#panel{margin:0;height:100%;overflow:hidden}</style>
 <div id="panel"></div><script>
 ${common}

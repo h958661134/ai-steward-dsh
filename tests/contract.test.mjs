@@ -12,6 +12,12 @@ import { apply, validate, verifyCore } from '../lib/host.js'
 const base = mkdtempSync(join(tmpdir(), '管家 临时库-'))
 const home = process.env.AI_STEWARD_HOME
 const routes = new Map()
+const page = {
+  ids:['EXP-1'],sourceIds:['EXP-1'],repo:'云端相册',task:'排障',topic:'横屏与旋转',
+  title:'切换横屏时应用闪退',summary:'等待首帧后释放旧画面。',count:1,
+  trigger:'旋转设备',cause:'重复释放',steps:['检查生命周期','等待首帧'],
+  verify:'重复横竖屏切换',pitfall:'勿重复释放',scope:'相册 3.2',date:'2026-12-01'
+}
 let url, server
 const cfg = { version:2, threshold:3, stale_days:90, top_k:5, layout:'task-first' }
 const put = (path, data) => writeFileSync(join(base, path), JSON.stringify(data))
@@ -31,7 +37,7 @@ before(async () => {
   put('experience.json', {root:base})
   put('_config.json', cfg)
   mkdirSync(join(base, '_inbox'))
-  mkdirSync(join(base, 'projects','排障','相册'), { recursive:true })
+  mkdirSync(join(base, '_原始记录','projects','排障','相册'), { recursive:true })
   apply({ webServer: { register({path, handler}) { routes.set(path, handler) } } })
   server = createServer((req,res) => {
     const handler = routes.get(req.url)
@@ -49,28 +55,48 @@ after(() => {
 })
 
 test('空库和中文路径', async () => {
-  assert.equal(routes.size, 7)
+  assert.equal(routes.size, 8)
   const tree = await read('tree')
   assert.equal(tree.root, base)
-  assert.equal(tree.layout, 'task-first')
+  assert.equal(tree.layout,'repo-first')
+  assert.equal(tree.ready,false)
+  assert.equal(tree.version,'2.4')
   assert.deepEqual(tree.groups, [])
   assert.deepEqual((await read('search')).items, [])
-  assert.equal((await (await api('detail',{id:'EXP-1'})).json()).error, 'NOT_FOUND')
+  assert.equal((await (await api('detail',{id:'KB-'+'a'.repeat(24)})).json()).error, 'NOT_FOUND')
 })
 
 test('真实 Host 与 Python 往返，检索不消耗提醒', async () => {
   put('_inbox/shown.json', {before:1})
-  writeFileSync(join(base,'projects','排障','相册','EXP-1.md'), [
+  writeFileSync(join(base,'_原始记录','projects','排障','相册','EXP-1.md'), [
     '---','id: EXP-1','title: 横屏闪退','project: 相册','type: 项目经验',
     'status: confirmed','date: 2026-12-01','source: trace#7','confidence: 高',
     'tags: []','evidence: ["case-1"]','---','Surface 已回收'
   ].join('\n'))
-  assert.deepEqual((await read('tree')).groups, [{project:'相册',task:'排障',sub:'闪退',count:1}])
-  assert.equal((await read('search',{text:'surface 横屏',project:'相册',sub:'闪退'})).items.length,1)
+  assert.deepEqual((await read('search')).items,[])
+  put('_inbox/handbook-pages.json',[page])
+  const tree = await read('tree')
+  assert.equal(tree.ready,true)
+  assert.deepEqual(tree.groups,[{project:'云端相册',task:'排障',sub:'横屏与旋转',count:1}])
+  const result = await read('search',{text:'首帧 横屏',project:'云端相册',sub:'横屏与旋转'})
+  assert.equal(result.items.length,1)
+  const [head] = result.items
+  assert.equal(head.summary,page.summary)
+  assert.equal(head.count,1)
+  assert(!JSON.stringify(head).includes('EXP-1'))
+  assert.equal((await read('search',{text:'Surface'})).items.length,0)
   assert.equal((await read('search',{text:'--root=其他'})).items.length,0)
-  const {entry} = await read('detail',{id:'EXP-1'})
-  assert.equal(entry.source,'trace#7')
-  assert.equal(entry.body,'Surface 已回收')
+  const {id} = head
+  const {entry} = await read('detail',{id})
+  for (const field of ['trigger','cause','steps','verify','pitfall','scope']) assert.deepEqual(entry[field],page[field])
+  assert.equal(entry.sources[0].source,'trace#7')
+  assert(!JSON.stringify(entry).includes('Surface'))
+  assert.equal((await read('source',{id,record:'EXP-1'})).entry.body,'Surface 已回收')
+  assert.equal((await (await api('source',{id,record:'EXP-2'})).json()).error,'NOT_FOUND')
+  assert.equal((await api('detail',{id:'EXP-1'})).status,400)
+  assert.equal((await api('source',{record:'EXP-1'})).status,400)
+  assert.equal((await api('source',{id,record:'../EXP-1'})).status,400)
+  assert.equal((await api('source',{id,record:'EXP-1',path:'elsewhere'})).status,400)
   assert.equal(readFileSync(join(base,'_inbox/shown.json'),'utf8'),'{"before":1}')
 })
 
@@ -78,7 +104,7 @@ test('旧库、旧协议、版本失配或文件被改动时拒绝', async () =>
   put('_config.json',{...cfg,version:1})
   assert.equal((await (await api('tree')).json()).error,'INVALID_LIBRARY')
   put('_config.json',cfg)
-  for (const data of [{version:'2.2',api:1},{version:'2.3',api:0}]) {
+  for (const data of [{version:'2.2',api:1},{version:'2.3',api:1},{version:'2.4',api:0}]) {
     assert.throws(()=>validate(data,'tree'),/INCOMPATIBLE/)
   }
   const old = join(base,'old')
@@ -103,7 +129,7 @@ test('仅同源、定长 JSON、限定字段和动作', async () => {
 
 test('桌面模块工厂与入口配对，未加载预览库', () => {
   const src = readFileSync('lib/client.js','utf8')
-  assert(!src.includes('switch_lens.spec.ts'))
+  assert(!src.includes('地铁里离线收藏'))
   const slots = []
   runInNewContext(src, {window:{__ModuleLoader__:{load({id,factory}) {
     assert.equal(id,'dsh-plugin-ai-steward')
