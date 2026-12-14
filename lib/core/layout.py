@@ -250,6 +250,25 @@ def plan(root,cfg,changes):
     return dict(snapshot=m.key([records,options(cfg),pins]),changes=changes,moves=moves)
 
 
+def apply(root,cfg,token):
+    with m.lock(root):
+        path = root/m.INBOX/"layout-plan.json"
+        preview = st.read_json(path,{})
+        require(preview and m.key(preview)==token and
+                preview==plan(root,cfg,preview["changes"]),"计划或来源已变化，请重新预览")
+        pins = root/m.INBOX/"pins.json"
+        old = st.read_json(pins,{})
+        m.save(pins,dict(old,**preview["changes"]))
+        try:
+            m.indexes(root)
+        except Exception:
+            m.save(pins,old)
+            m.indexes(root)
+            raise
+        path.unlink()
+        return len(preview["moves"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root")
@@ -258,27 +277,13 @@ def main():
     sub.add_parser("apply",help="仅在已确认时应用").add_argument("batch")
     args = parser.parse_args()
     root,cfg = m.config(args.root)
+    if args.action=="apply":
+        print("已移动",apply(root,cfg,args.batch),"条，索引已更新")
+        return
     with m.lock(root):
-        path = root/m.INBOX/"layout-plan.json"
-        if args.action=="plan":
-            preview = plan(root,cfg,st.read_json(args.json))
-            m.save(path,preview)
-            print(m.dump(dict(preview,batch=m.key(preview))))
-        else:
-            preview = st.read_json(path,{})
-            require(preview and m.key(preview)==args.batch and
-                    preview==plan(root,cfg,preview["changes"]),"计划或来源已变化，请重新预览")
-            pins = root/m.INBOX/"pins.json"
-            old = st.read_json(pins,{})
-            m.save(pins,dict(old,**preview["changes"]))
-            try:
-                m.indexes(root)
-            except Exception:
-                m.save(pins,old)
-                m.indexes(root)
-                raise
-            path.unlink()
-            print("已移动",len(preview["moves"]),"条，索引已更新")
+        preview = plan(root,cfg,st.read_json(args.json))
+        m.save(root/m.INBOX/"layout-plan.json",preview)
+        print(m.dump(dict(preview,batch=m.key(preview))))
 
 
 if __name__=="__main__":

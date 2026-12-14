@@ -30,9 +30,29 @@ const tool = (key, label, glyph = key) => '<button class="tool" data-act="' + ke
   '" title="' + label + '" aria-label="' + label + '">' + icon(glyph) + '</button>'
 const names = ['经验库', '待确认', '白盒自评']
 const failures = {
+  STALE: '批次或来源已变更，请重新核对',
   INVALID_LIBRARY: '经验库未初始化或格式异常', DENIED: '请求被拒绝', BUSY: '核心繁忙',
   ACCESS_DENIED: '无权读取经验库', TIMEOUT: '读取超时', NOT_FOUND: '条目已移除',
   INCOMPATIBLE: '核心版本不兼容', CLI_FAILED: 'Python 调用失败', RELOCATING: '目录移动未完成'
+}
+
+function pendingRows(data) {
+  return data.batches.map(b => {
+    const merge = b.kind === 'merge'
+    const body = merge ? b.groups.map((g, n) => [
+      '第 ' + (n+1) + ' 组　' + g.title,
+      ...g.originals.map((r,i) => r ? '原文 ' + (i+1) + '\n' + r.project + ' / ' + r.title +
+        '\n' + r.body + '\n' + r.id + ' · ' + r.source + '\n' + r.evidence.join('\n') : '原文已移除'),
+      '合并稿\n' + g.title + '\n' + g.body
+    ].join('\n\n')).join('\n\n') : [
+      ...Object.entries(b.changes).map(([id,parts]) => id + '　' + parts.filter(Boolean).join(' / ')),
+      ...b.moves.map(m => m.title + '\n原目录　' + m.from + '\n新目录　' + m.to)
+    ].join('\n\n')
+    const task = merge ? '合并' : '目录调整'
+    return { id:b.batch, task, type:task, body, source:data.root, evidence:[], date:'',
+      title:merge ? '合并 ' + b.groups.length + ' 组经验' : '调整 ' + Object.keys(b.changes).length + ' 条分类',
+      stale:b.stale, kind:b.kind, library:data.library }
+  })
 }
 
 function mount(host, api, standalone = false) {
@@ -55,6 +75,7 @@ function mount(host, api, standalone = false) {
   const open = new Set()
   let first = true
   let terms = []
+  let writing = false, disposed = false, notice = ''
   function highlight(text) {
     const value = String(text)
     if (!terms.length) return esc(value)
@@ -101,7 +122,7 @@ function mount(host, api, standalone = false) {
     const nav = $('nav'), scroll = nav.scrollTop
     nav.innerHTML = '<div class="return">' + tool('back','返回列表') + esc(title()) + '</div><div class="navset">' + names.map((name,i) =>
       `<button data-page="${i}" class="${page===i && !Object.keys(filters).length ? 'current':''}">
-      ${icon(['library','inbox','review'][i])}${name}<small>${i && !standalone ? '样例' : i === 1 ? queues[i].length:''}</small></button>`
+      ${icon(['library','inbox','review'][i])}${name}<small>${i===2 && !standalone ? '样例' : i===1 && standalone ? queues[i].length:''}</small></button>`
     ).join('') + '</div><div class="treehead">' + (fields[0]==='task'?'任务':'代码仓') +
       tool('collapse','全部折叠') + '</div>' + branch(groups,{},0)
     if (groups.length) first = false
@@ -112,12 +133,13 @@ function mount(host, api, standalone = false) {
     $('.listbar b').textContent = title()
     $('.listbar small').textContent = items.length
     $('.listbar [data-act=sort]').classList.toggle('asc', ascending)
-    rows.innerHTML = items.map((r,i) => {
+    rows.innerHTML = (notice ? '<div role="status">'+esc(notice)+'</div>' : '') + (items.map((r,i) => {
       const glyph = ({排障:'bug',验证:'verify',设计:'design',研发:'code'})[r.task] || 'doc'
       return `<div role="option" aria-selected="${i===index}" id="row${i}" data-row="${i}" title="${esc(r.title)}">
-        ${icon(glyph)}<span>${highlight(r.title)}</span><small>${highlight(page?r.task:r.project)}</small>
-        <time title="${esc(r.date)}">${esc(r.date.slice(5))}</time></div>`
-    }).join('') || '<div class="empty">暂无条目</div>'
+        ${icon(glyph)}<span>${highlight(r.title)}</span><small>${highlight(r.stale?'已过期':page?r.task:r.project)}</small>
+        <time title="${esc(r.date)}">${esc(r.date.slice(5) || r.id.slice(0,5))}</time></div>`
+    }).join('') || '<div class="empty">暂无条目</div>')
+    notice = ''
     select(index)
   }
   function select(i, reveal=false, defer=false) {
@@ -159,7 +181,8 @@ function mount(host, api, standalone = false) {
 
   function renderDetail(r) {
     const status = ({confirmed:'已确认',auto:'自动归档',stale:'已过期',merged:'已合并'})[r.status]
-    const fields = [['代码仓',r.project],['分类',[r.task,r.sub].filter(Boolean).join(' / ')],
+    const fields = r.library ? [['状态',r.stale ? '已过期' : '待确认']] :
+      [['代码仓',r.project],['分类',[r.task,r.sub].filter(Boolean).join(' / ')],
       ['归档日期',r.date],['状态',status]]
     const source = (glyph, text) => `<div class="source">${icon(glyph)}<code>${highlight(text)}</code>${tool('cite','复制来源','copy')}</div>`
     const body = r.body.split(/\n{2,}/).map(part =>
@@ -173,7 +196,10 @@ function mount(host, api, standalone = false) {
         <div class="body">${body}</div>
         <h3>来源</h3>${source('link',r.source)}${r.evidence.map(s=>source('code',s)).join('')}
         ${r.path ? source('doc',r.path):''}
-        ${page ? '<div class="actions"><button disabled>'+(page===1?'确认整批':'采纳')+'</button><button disabled>退回</button></div>':''}
+        ${page ? '<div class="actions">' + (r.library ? r.stale ? '<button data-act="reload">重新读取</button>' :
+          r.kind==='merge' ? '<button data-act="accept">合并整批</button><button data-act="reject">退回整批</button>' :
+            '<button data-act="apply">应用目录调整</button>' :
+          '<button disabled>'+(page===1?'确认整批':'采纳')+'</button><button disabled>退回</button>')+'</div>':''}
       </div>`
     $('[data-act=prev]').disabled = !index
     $('[data-act=next]').disabled = index === items.length - 1
@@ -195,7 +221,7 @@ function mount(host, api, standalone = false) {
     rows.innerHTML = '<div class="empty">读取中…</div>'
     article.innerHTML = ''
     try {
-      if (!page && (tree || !meta.version)) {
+      if ((!page && !meta.version) || (page!==2 && tree)) {
         const data = await api('tree',{},signal)
         if (signal.aborted) return
         meta = data
@@ -204,12 +230,13 @@ function mount(host, api, standalone = false) {
         status()
       }
       const text = input.value.trim()
-      const result = page ? queues[page].filter(r => Object.values(r).join(' ').includes(text)) :
+      const source = page===1 && !standalone ? pendingRows(await api('pending',{},signal)) : queues[page]
+      const result = page ? source.filter(r => Object.values(r).join(' ').includes(text)) :
         (await api('search',{...filters,text},signal)).items
       if (signal.aborted) return
       terms = text.split(/\s+/).filter(Boolean)
       items = ascending ? [...result].reverse() : result
-      $('[data-act=sort]').disabled = items.length < 2
+      $('[data-act=sort]').disabled = items.length < 2 || (page===1 && !standalone)
       renderList()
       if (reveal && items.length) {
         app.dataset.pane = 'detail'
@@ -221,19 +248,52 @@ function mount(host, api, standalone = false) {
   }
 
   function switchTo(i, path={}) {
-    if (page!==i) input.value = ''
+    const leaving = page===1 && !standalone && i===0
+    if (page!==i) { input.value = ''; ascending = false }
     page = i
     input.placeholder = ['搜索经验、仓库或来源','搜索待确认','搜索白盒自评'][page]
     filters = path
     navigation()
-    refresh()
+    refresh(leaving)
     rows.focus()
   }
 
   app.onclick = async e => {
     const el = e.target.closest('button,[data-row]')
-    if (!el || el.disabled) return
+    if (!el || el.disabled || writing) return
     const {page:p,folder,fold,row,act} = el.dataset
+    if (page===1 && !standalone && active?.library && !active.stale) {
+      const labels = {accept:'合并整批', reject:'退回整批', apply:'应用目录调整'}
+      if (Object.hasOwn(labels,act)) {
+        $('.actions').innerHTML = '<button data-act="commit" data-mode="'+act+'">确认'+labels[act]+'</button><button data-act="cancel">取消</button>'
+        $('.actions [data-act=cancel]').focus()
+        return
+      }
+      if (act==='cancel') { renderDetail(active); return }
+      if (act==='commit') {
+        clearTimeout(timer)
+        const mode = el.dataset.mode
+        const {library,id} = active
+        writing = true
+        input.disabled = true
+        $('.actions').textContent = '处理中…'
+        try {
+          const receipt = await api(mode, {library,batch:id})
+          if (disposed) return
+          notice = labels[mode] + '完成 · ' + receipt.count + (mode==='apply'?' 条':' 组')
+          input.value = ''
+          await refresh(true)
+        } catch (err) {
+          if (!disposed) $('.actions').innerHTML = '<span role="alert">'+
+            (failures[err.message] || '结果未确认，请核对库状态')+'</span><button data-act="reload">重新读取</button>'
+        } finally {
+          writing = false
+          input.disabled = false
+          if (!disposed && app.dataset.pane === 'list') rows.focus()
+        }
+        return
+      }
+    }
     if (p !== undefined) return switchTo(+p)
     if (folder !== undefined) {
       open.add(JSON.stringify(branches[folder]))
@@ -274,14 +334,17 @@ function mount(host, api, standalone = false) {
     timer = setTimeout(()=>refresh(),160)
   }
   async function keyboard(e) {
-    if (e.isComposing || !host.isConnected || !host.clientWidth) return
+    if (writing || e.isComposing || !host.isConnected || !host.clientWidth) return
     const k = e.key
     if ((e.ctrlKey || e.metaKey) && k.toLowerCase()==='k') {
+      if (!standalone && e.target !== host && e.target !== document.body &&
+          e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog]')) return
       input.focus()
       input.select()
     } else if (e.ctrlKey || e.metaKey || e.altKey || (e.target !== host && e.target !== document.body)) return
     else if (k === 'Escape') {
-      if (app.dataset.pane !== 'list') app.dataset.pane='list'
+      if ($('[data-act=cancel]')) renderDetail(active)
+      else if (app.dataset.pane !== 'list') app.dataset.pane='list'
       else if (input.value) { input.value=''; refresh() }
       rows.focus()
       $('#row'+index)?.scrollIntoView({block:'nearest'})
@@ -307,6 +370,7 @@ function mount(host, api, standalone = false) {
   status()
   refresh(true)
   return () => {
+    disposed = true
     window.removeEventListener('keydown',keyboard,true)
     request?.abort()
     detail?.abort()

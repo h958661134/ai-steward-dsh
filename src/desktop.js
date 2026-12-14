@@ -25,6 +25,13 @@ window.__ModuleLoader__.load({
         React.createElement('path', { d: icons.library }))
     }
     function apply(ctx) {
+      ctx.inject?.(['shortcuts'], scoped => {
+        scoped.effect(() => scoped.shortcuts.register({
+          id: 'steward.open', label: () => '打开 AI 管家', aliases: ['steward', '经验库'],
+          defaults: {}, regions: ['page','editable'], modals: [],
+          resolve: () => ({ status: 'handled', run: () => scoped.layout.selectPanel('ai-steward') })
+        }), 'ai-steward: open panel')
+      })
       for (const [slot, options, component] of [
         ['main', { key: 'ai-steward' }, Panel],
         ['sidebar.panellist', { id: 'ai-steward', order: 26, label: () => 'AI 管家' }, Library]
@@ -33,6 +40,6 @@ window.__ModuleLoader__.load({
           ctx.slots.register({ name: slot, ...options }, component)), 'ai-steward: ' + slot)
       }
     }
-    return { inject: ['uiWorkspace', 'slots', 'layout'], apply }
+    return { inject: ['slots', 'layout'], apply }
   }
 })

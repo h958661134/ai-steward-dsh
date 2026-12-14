@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createServer } from 'node:http'
 import { runInNewContext } from 'node:vm'
+import { execFileSync } from 'node:child_process'
 import { apply, validate, verifyCore } from '../lib/host.js'
 
 const base = mkdtempSync(join(tmpdir(), '管家 临时库-'))
@@ -48,7 +49,7 @@ after(() => {
 })
 
 test('空库和中文路径', async () => {
-  assert.equal(routes.size, 3)
+  assert.equal(routes.size, 7)
   const tree = await read('tree')
   assert.equal(tree.root, base)
   assert.equal(tree.layout, 'task-first')
@@ -91,7 +92,9 @@ test('仅同源、定长 JSON、限定字段和动作', async () => {
     assert.equal((await api('tree',{}, {headers:{...headers,...changes}})).status,403)
   }
   assert.equal((await fetch(url + '/tree')).status,403)
-  assert.equal((await api('apply')).status,404)
+  assert.equal((await api('apply')).status,400)
+  assert.equal((await api('archive')).status,404)
+  assert.equal((await api('accept',{batch:'a'.repeat(24),library:'b'.repeat(24)})).status,409)
   assert.equal((await api('detail',{id:'../EXP-1'})).status,400)
   assert.equal((await api('tree',{root:'elsewhere'})).status,400)
   assert.equal((await api('search',{text:'x'.repeat(9000)})).status,413)
@@ -111,4 +114,27 @@ test('桌面模块工厂与入口配对，未加载预览库', () => {
   assert.equal(slots[0].name,'main')
   assert.equal(slots[1].name,'sidebar.panellist')
   assert.equal(slots[0].key, slots[1].id)
+})
+
+test('整批需先读取，拒绝跨库、额外字段、过期和重复提交', async () => {
+  const seed = () => execFileSync(process.platform==='win32'?'python.exe':'python3', [
+    '-I', '-B', '-S', '-X', 'utf8', '-c',
+    "import sys;sys.path.insert(0,'lib/core');import memory as m;" +
+    "root,cfg=m.config();rows=m.read_rows(root);" +
+    "m.save(root/m.INBOX/'merge.json',[dict(key=m.key(rows),ids=[r['id'] for r in rows],title='预览',body='正文')])"
+  ])
+  seed()
+  const { batches, library } = await read('pending')
+  const payload = { library, batch:batches[0].batch }
+  assert.equal(batches[0].groups[0].originals[0].source,'trace#7')
+  assert.equal((await api('accept',{...payload,root:'other'})).status,400)
+  assert.equal((await api('accept',{...payload,library:'a'.repeat(24)})).status,409)
+  assert.equal((await api('apply',payload)).status,409)
+  put('_inbox/merge.json',[])
+  assert.equal((await (await api('accept',payload)).json()).error,'STALE')
+  seed()
+  await read('pending')
+  assert.equal((await read('reject',payload)).count,1)
+  assert.equal((await api('reject',payload)).status,409)
+  assert.deepEqual((await read('pending')).batches,[])
 })

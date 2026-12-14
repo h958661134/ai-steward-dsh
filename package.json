@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-ai-steward",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI 管家 · 经验库、待确认与白盒自评",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "core.lock", "cordis.patch.yml", "README.md"],
+  "files": ["lib", "core.lock", "cordis.patch.yml", "README.md", "docs"],
   "scripts": {
     "build": "node build.js",
     "test": "node --test tests/*.test.mjs"
