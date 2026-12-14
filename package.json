@@ -1,0 +1,24 @@
+{
+  "name": "dsh-plugin-ai-steward",
+  "version": "0.1.0",
+  "description": "AI 管家 · 经验库、待确认与白盒自评",
+  "private": true,
+  "type": "module",
+  "main": "./lib/host.js",
+  "exports": {
+    ".": "./lib/host.js",
+    "./host": "./lib/host.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib", "core.lock", "cordis.patch.yml", "README.md"],
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": { "node": ">=22", "dsh": ">=0.2.0-rc.0 <0.3.0" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-runtime"] }
+  }
+}

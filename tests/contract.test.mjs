@@ -1,0 +1,114 @@
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createServer } from 'node:http'
+import { runInNewContext } from 'node:vm'
+import { apply, validate, verifyCore } from '../lib/host.js'
+
+const base = mkdtempSync(join(tmpdir(), '管家 临时库-'))
+const home = process.env.AI_STEWARD_HOME
+const routes = new Map()
+let url, server
+const cfg = { version:2, threshold:3, stale_days:90, top_k:5, layout:'task-first' }
+const put = (path, data) => writeFileSync(join(base, path), JSON.stringify(data))
+const headers = { 'content-type':'application/json', 'x-ai-steward':'1' }
+const api = (route, body = {}, extra = {}) => fetch(url + '/' + route, {
+  method:'POST', headers, body:JSON.stringify(body), ...extra
+})
+async function read(route, body) {
+  const res = await api(route, body)
+  const data = await res.json()
+  assert.equal(res.status, 200, JSON.stringify(data))
+  return data
+}
+
+before(async () => {
+  process.env.AI_STEWARD_HOME = base
+  put('experience.json', {root:base})
+  put('_config.json', cfg)
+  mkdirSync(join(base, '_inbox'))
+  mkdirSync(join(base, 'projects','排障','相册'), { recursive:true })
+  apply({ webServer: { register({path, handler}) { routes.set(path, handler) } } })
+  server = createServer((req,res) => {
+    const handler = routes.get(req.url)
+    if (handler) return handler(req,res)
+    res.writeHead(404).end()
+  })
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve))
+  url = 'http://127.0.0.1:' + server.address().port + '/api/dsh-plugin-ai-steward'
+})
+after(() => {
+  server.close()
+  if (home === undefined) delete process.env.AI_STEWARD_HOME
+  else process.env.AI_STEWARD_HOME = home
+  rmSync(base, {recursive:true,force:true})
+})
+
+test('空库和中文路径', async () => {
+  assert.equal(routes.size, 3)
+  const tree = await read('tree')
+  assert.equal(tree.root, base)
+  assert.equal(tree.layout, 'task-first')
+  assert.deepEqual(tree.groups, [])
+  assert.deepEqual((await read('search')).items, [])
+  assert.equal((await (await api('detail',{id:'EXP-1'})).json()).error, 'NOT_FOUND')
+})
+
+test('真实 Host 与 Python 往返，检索不消耗提醒', async () => {
+  put('_inbox/shown.json', {before:1})
+  writeFileSync(join(base,'projects','排障','相册','EXP-1.md'), [
+    '---','id: EXP-1','title: 横屏闪退','project: 相册','type: 项目经验',
+    'status: confirmed','date: 2026-12-01','source: trace#7','confidence: 高',
+    'tags: []','evidence: ["case-1"]','---','Surface 已回收'
+  ].join('\n'))
+  assert.deepEqual((await read('tree')).groups, [{project:'相册',task:'排障',sub:'闪退',count:1}])
+  assert.equal((await read('search',{text:'surface 横屏',project:'相册',sub:'闪退'})).items.length,1)
+  assert.equal((await read('search',{text:'--root=其他'})).items.length,0)
+  const {entry} = await read('detail',{id:'EXP-1'})
+  assert.equal(entry.source,'trace#7')
+  assert.equal(entry.body,'Surface 已回收')
+  assert.equal(readFileSync(join(base,'_inbox/shown.json'),'utf8'),'{"before":1}')
+})
+
+test('旧库、旧协议、版本失配或文件被改动时拒绝', async () => {
+  put('_config.json',{...cfg,version:1})
+  assert.equal((await (await api('tree')).json()).error,'INVALID_LIBRARY')
+  put('_config.json',cfg)
+  for (const data of [{version:'2.2',api:1},{version:'2.3',api:0}]) {
+    assert.throws(()=>validate(data,'tree'),/INCOMPATIBLE/)
+  }
+  const old = join(base,'old')
+  cpSync('lib/core', old, {recursive:true})
+  writeFileSync(join(old,'browse.py'),'')
+  assert.throws(()=>verifyCore(pathToFileURL(old + '/')),/INCOMPATIBLE/)
+})
+
+test('仅同源、定长 JSON、限定字段和动作', async () => {
+  for (const changes of [{origin:'https://invalid.test'}, {'x-ai-steward':'0'}, {'content-type':'text/plain'}]) {
+    assert.equal((await api('tree',{}, {headers:{...headers,...changes}})).status,403)
+  }
+  assert.equal((await fetch(url + '/tree')).status,403)
+  assert.equal((await api('apply')).status,404)
+  assert.equal((await api('detail',{id:'../EXP-1'})).status,400)
+  assert.equal((await api('tree',{root:'elsewhere'})).status,400)
+  assert.equal((await api('search',{text:'x'.repeat(9000)})).status,413)
+  assert.equal((await api('search',{text:'x'.repeat(513)})).status,400)
+})
+
+test('桌面模块工厂与入口配对，未加载预览库', () => {
+  const src = readFileSync('lib/client.js','utf8')
+  assert(!src.includes('switch_lens.spec.ts'))
+  const slots = []
+  runInNewContext(src, {window:{__ModuleLoader__:{load({id,factory}) {
+    assert.equal(id,'dsh-plugin-ai-steward')
+    factory(()=>({})).apply({
+      effect:fn=>fn(), slots:{inject:(name,fn)=>fn(),register:opts=>slots.push(opts)}
+    })
+  }}}})
+  assert.equal(slots[0].name,'main')
+  assert.equal(slots[1].name,'sidebar.panellist')
+  assert.equal(slots[0].key, slots[1].id)
+})
