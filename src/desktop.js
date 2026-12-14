@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
         body: JSON.stringify(args), signal
       })
       const data = await res.json()
-      if (!res.ok || !data.ok) throw Error(data.error)
+      if (!res.ok || !data.ok) throw Object.assign(Error(data.error), { core: data.core })
       return data
     }
     function Panel() {

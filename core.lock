@@ -1,13 +1,24 @@
 {
   "version": "2.4",
-  "sha": "f8e56c3c412bd4fbd022d4ae6ccedcacefc12c53",
+  "sha": "456f6691ee18d03e7e39bbe4fc88342674d851e9",
   "api": 1,
   "reviewApi": 1,
+  "compatible": {
+    "minVersion": "2.4",
+    "api": [
+      1,
+      1
+    ],
+    "reviewApi": [
+      1,
+      1
+    ]
+  },
   "files": {
     "browse.py": "8a85710620f53964208c70feb4a57932c80d5d6c8a547cca230b404a23377765",
     "memory.py": "492d2aa6587fd5d250058eeda440518659d09da748cd2008a541b88f0421deb8",
     "layout.py": "942b9d3277c7554e23a66ad5b3afd76b01bc6738d4e710e443de7aa17b4dab6d",
-    "steward.py": "cd3e7a0f9cec1ec479be232204bc0a8f77326a6ba70432d3635eb78c6e23be61",
+    "steward.py": "483fb0052b8d6dd76d1656e4aba2c10b4c1e977d57e7415dfded5824de3745bc",
     "redact.py": "36c848501edee04f6d61c66f9b4a71d6f7d3bbac7aed6faf192d99e0df274b89",
     "review.py": "bcf7ecc01eb7dc37005c5040717fe1117639f7c1253c9e708d43b9a981d7815b",
     "curate.py": "772e6347725afb8690ea572ef95ee5b24ebbd3ffaf623eb0b9865ee9b920a66f"

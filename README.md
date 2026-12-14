@@ -10,6 +10,8 @@
 2. 将离线包解压到固定目录。在桌面端「插件」页面选择安装插件，输入包含 `package.json` 的本地目录绝对路径并安装。
 3. 重启桌面端，从侧栏打开 **AI 管家**。核对底栏路径、条目数和核心版本。
 
+从 0.5.0 起，Host 每次请求依次检查 `AI_STEWARD_SKILL_DIR` 指定的技能根目录、当前工作目录和用户主目录下的 `.agents/skills/ai-steward/`、[dsh 技能注册表](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/skill/skill/src/index.ts) 返回的本地目录。首个包含同名 `SKILL.md` 和 `scripts/` 的技能满足 `core.lock` 的要求（核心 ≥ 2.4，browse 和 review 接口均为 1）就直接使用，未安装、探测失败或不兼容则使用内置副本。升级后刷新即可，底栏显示版本与来源，悬停查看脚本路径。Host 会执行候选技能的 Python 脚本，请只在可信工作区使用。
+
 包中已有客户端及固定版本的 Python 接口，无需构建或下载插件依赖。若桌面安装器调用 pnpm，沿用本机已有的离线安装环境。卸载时从「插件」页面移除 AI 管家。使用 CLI 的 Web 配置时可用 `dsh plugin --profile web add "插件目录绝对路径"` 安装，用 `dsh plugin --profile web remove dsh-plugin-ai-steward` 卸载。
 
 ## 操作
@@ -24,12 +26,13 @@
 
 | 插件 | 核心 / JSON | dsh | 验证结果 |
 | --- | --- | --- | --- |
+| 0.5.0 | 内置 2.4，兼容范围见 core.lock | 声明 >=0.2.0-rc.0 且 <0.3.0 | 隔离库验证技能优先级、升级、回退及切换后的写入保护。dsh 注册表使用模拟服务，未实测 Electron 安装 |
 | 0.4.0 | 2.4 / browse 1、review 1 | 声明 >=0.2.0-rc.0 且 <0.3.0 | 主题墙与列表联动。已验证本地 Host、隔离测试库、脚本契约和离线预览。未实测本版 Electron 安装或内网策略 |
 | 0.3.0 | 2.4 / browse 1、review 1 | 声明 >=0.2.0-rc.0 且 <0.3.0 | 本机使用虚构库和固定模型输出，验证 Host、手册检索、来源范围、待确认契约和独立预览。内网安装及模型效果待验证 |
 | 0.2.0 | 2.3 / browse 1、review 1 | 桌面安装包 0.2.2 自带 CLI 0.2.2-rc.1，Web 配置 | Windows、Python 3.8 临时库实测通过。侧栏加载、Host 调 Python、读写回读、退回、合并、过期拒绝、目录移动及卸载。未实测 Electron 窗口及内网策略 |
 | 0.2.0 | 2.2 及以前 / 旧接口 | 声明 >=0.2.0-rc.0 且 <0.3.0 | 旧接口或摘要不匹配时停用库操作，旧库格式拒读 |
 
-`core.lock` 记录源提交、版本、协议及七个 Python 文件摘要。启动校验随包副本，每次返回再核对协议。Host 限制回环、来源、专用头和 JSON POST，按白名单将 tree、search、detail、source 映射到 book-tree、book-search、book-detail、book-source，另保留 pending、accept、reject、apply。页面不能指定根目录、脚本或命令。只读请求限 12 秒、8 MiB 输出、最多 4 个并发请求。写操作只接受最近 15 分钟内读取的库与批次，核心持锁重新校验，写入期间不强制杀进程。
+`core.lock` 记录源提交、版本、协议及七个 Python 文件摘要。启动校验随包副本，每次返回再核对协议。Host 限制回环、来源、专用头和 JSON POST，按白名单将 tree、search、detail、source 映射到 book-tree、book-search、book-detail、book-source，另保留 pending、accept、reject、apply。页面不能指定根目录、脚本或命令。版本探测限 3 秒，手册只读命令限 12 秒、8 MiB 输出、最多 4 个并发请求。写操作只接受最近 15 分钟内读取的库与批次，核心持锁重新校验，写入期间不强制杀进程。
 
 本机探针在 Web 按钮处因原有的无 Origin 要求返回 403。原探针的本机 HTTP 调用通过，测试副本仅增加明确匹配同源的条件，随后侧栏验证也通过。所有测试均使用隔离配置和合成数据，未调用模型。详见仓库 [设计参考](docs/设计参考.md)。
 

@@ -437,7 +437,7 @@ footer{min-height:44px;padding:0 22px;gap:22px;color:var(--mut);font-size:12px}
 .pod{border-radius:11px;background:var(--panel);padding:2px;gap:2px;box-shadow:var(--cardshadow);border:1px solid var(--edge)}
 .percent{width:52px;height:26px}
 .location{min-width:0;max-width:50%;overflow:hidden}
-.location code,.location small{white-space:nowrap;font-size:12px;flex:none}
+.location code,.location small{white-space:nowrap;font-size:12px;flex:none}.location small{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.location span{flex:0 10 auto}
 dialog{top:14vh;margin:0 auto;width:min(545px,93vw);padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:18px;box-shadow:0 22px 90px #0003;font-size:14px}
 dialog::backdrop{background:#191a204f}
 dialog label.SearchField-field{height:54px;padding:0 17px;gap:12px;border-bottom:1px solid var(--line);margin:0}
@@ -454,7 +454,7 @@ dialog input.SearchField-input{font-size:15px;color:var(--ink)}
 [data-pane=detail] .rows,[data-pane=list] article{display:none}
 .bar [data-act=back]{display:flex}.bar{padding:0 7px;gap:2px}
 .content h2{font-size:18px;margin-right:62px}.content .sticker{width:60px;height:60px;right:14px;top:10px}.content{padding:16px}
-footer{padding:0 10px;gap:5px}.location small,.location svg{display:none}.location{max-width:43%}.hint{display:none}.line{min-height:54px}
+footer{padding:0 10px;gap:5px}.location svg{display:none}.location{max-width:100%}.hint{display:none}.line{min-height:54px}
 }
 @container(max-width:420px){header{padding:7px 6px;gap:3px}.pages button{padding:5px 4px}.filterbar{padding:0 5px}.query{max-width:20%}.command{padding:0 5px}.location code{display:none}.content .sticker{width:48px}.refline time{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

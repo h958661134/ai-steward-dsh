@@ -80,7 +80,29 @@ function groupTopics(items) {
 function weight(n) {
   return [0,0,5,14,37,56,78][Math.max(0,Math.min(n,6))]
 }
-function mount(host, api, standalone = false, bridge) {
+function coreStatus(core) {
+  const source = core.source === 'installed' ? '已装 skill' : '插件内置'
+  const reason = core.incompatible ? '（已装版本不兼容：' + core.incompatible + '）' : ''
+  return '核心 ' + core.version + ' · ' + source + reason
+}
+
+function mount(host, requestCore, standalone = false, bridge) {
+  let currentCore
+  async function api(action, args, signal) {
+    function update(core) {
+      if (!core || signal?.aborted) return
+      currentCore = core
+      status()
+    }
+    try {
+      const result = await requestCore(action, args, signal)
+      update(result.core)
+      return result
+    } catch (error) {
+      update(error.core)
+      throw error
+    }
+  }
   const root = host.shadowRoot || host.attachShadow({mode:'open'})
   root.innerHTML = `<style>${css}</style>
     <div class="app" data-pane="list" data-view="wall" data-page="0">
@@ -165,8 +187,11 @@ function mount(host, api, standalone = false, bridge) {
   const message = error => '<div class="empty" role="alert">' +
     (failures[error.message] || '读取失败') + '<button data-act="reload">重试</button></div>'
   function status() {
+    const label = currentCore ? coreStatus(currentCore) : '核心 ' + (meta.version || '—')
+    const tooltip = currentCore ? label + '\n' + currentCore.path : label
     $('.location').innerHTML = icon('folder') + '<span title="' + esc(meta.root) + '">' + esc(meta.root || '—') +
-      '</span><code>' + items.length + ' / ' + (page?results.length:(meta.total??'—')) + '</code><small>核心 ' + esc(meta.version||'—') + '</small>'
+      '</span><code>' + items.length + ' / ' + (page?results.length:(meta.total??'—')) + '</code><small title="' +
+      esc(tooltip) + '">' + esc(label) + '</small>'
   }
   function navigation() {
     branches = []

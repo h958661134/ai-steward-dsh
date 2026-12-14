@@ -75,3 +75,11 @@ test('合并和目录调整保留批次标识、原文、证据与过期状态',
   assert.match(rows[0].body,/原文正文[\s\S]*截图[\s\S]*原文已移除[\s\S]*新文/)
   assert.match(rows[1].body,/旧目录[\s\S]*新目录/)
 })
+
+test('底栏区分技能、内置及不兼容回退', () => {
+  const label = source => context.coreStatus({version:'2.4',source})
+  assert.equal(label('installed'),'核心 2.4 · 已装 skill')
+  assert.equal(label('bundled'),'核心 2.4 · 插件内置')
+  assert.equal(context.coreStatus({version:'2.4',source:'bundled',incompatible:'2.1'}),
+    '核心 2.4 · 插件内置（已装版本不兼容：2.1）')
+})

@@ -7,6 +7,8 @@ if (!repo || !/^[a-f0-9]{40}$/.test(sha)) throw Error('node sync-core.js <repo> 
 const file = name => execFileSync('git', ['-C', repo, 'show', sha + ':' + name])
 const version = file('SKILL.md').toString().match(/skill_version: "([\d.]+)"/)[1]
 const api = Number(file('scripts/browse.py').toString().match(/^API = (\d+)$/m)[1])
+// 2.3 also advertised API 1 but lacks the book-* routes.
+const compatible = { minVersion: '2.4', api: [1, 1], reviewApi: [1, 1] }
 const files = {}
 mkdirSync('lib/core', { recursive: true })
 const reviewApi = Number(file('scripts/review.py').toString().match(/^API = (\d+)$/m)[1])
@@ -15,4 +17,4 @@ for (const name of ['browse.py', 'memory.py', 'layout.py', 'steward.py', 'redact
   files[name] = createHash('sha256').update(data).digest('hex')
   writeFileSync('lib/core/' + name, data)
 }
-writeFileSync('core.lock', JSON.stringify({ version, sha, api, reviewApi, files }, null, 2) + '\n')
+writeFileSync('core.lock', JSON.stringify({ version, sha, api, reviewApi, compatible, files }, null, 2) + '\n')

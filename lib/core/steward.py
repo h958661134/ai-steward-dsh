@@ -454,10 +454,21 @@ def cmd_material(args):
         print("未检测到 skill-factory，可把访谈素材.md 交给负责做 skill 的同事。")
 
 
+def cmd_version(args):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import browse
+    import review
+    info = dict(version=browse.VERSION, api=browse.API, reviewApi=review.API)
+    print(json.dumps(info) if args.json else browse.VERSION)
+
+
 def main():
     parser = argparse.ArgumentParser(description="AI 管家入口：init 初始化，status 检查提醒，session 开会话，"
                                                  "config 查看配置，skill-material 导出 skill 访谈素材")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("version", help="只读查询核心版本及手册、待确认接口版本")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.set_defaults(func=cmd_version)
     p = sub.add_parser("init", help="生成本地库和默认配置")
     add_home(p)
     p.set_defaults(func=cmd_init)
