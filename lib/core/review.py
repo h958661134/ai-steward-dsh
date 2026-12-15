@@ -6,6 +6,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browse import VERSION
+import catalog
 import curate
 import layout
 import memory as m
@@ -17,7 +18,8 @@ def batches(root, cfg):
     inbox = root / m.INBOX
     plans = m.st.read_json(inbox / "merge.json", [])
     moves = m.st.read_json(inbox / "layout-plan.json", {})
-    if not plans and not moves:
+    preview = m.st.read_json(root/catalog.PREVIEW,{})
+    if not plans and not moves and not preview:
         return []
     rows = m.read_rows(root)
     current = {r["id"]: r for r in rows}
@@ -35,11 +37,18 @@ def batches(root, cfg):
         stale = moves["snapshot"] != m.key([rows, layout.options(cfg), pins])
         result.append(dict(kind="layout", batch=m.key(moves), stale=stale,
                            moves=moves["moves"], changes=moves["changes"]))
+    if preview:
+        import handbook
+        pages = catalog.pages(root)
+        stale = preview["snapshot"]!=m.key([pages,catalog.settings(root)]) or not catalog.current(
+            pages,{r["id"]:r for r in handbook.active(root)})
+        result.append(dict(kind="layout",batch=m.key(preview),stale=stale,
+                           moves=preview["moves"],changes=preview["changes"]))
     return result
 
 
 def run(args):
-    root, cfg = m.config()
+    root, cfg = m.config(getattr(args,"root",None))
     inbox = root / m.INBOX
     if inbox.resolve() != inbox or (inbox / "relocate.json").exists():
         return dict(error="RELOCATING")
@@ -50,7 +59,10 @@ def run(args):
         return dict(error="STALE")
     try:
         if args.action == "apply":
-            count = layout.apply(root, cfg, args.batch)
+            if args.batch==m.key(m.st.read_json(root/catalog.PREVIEW,{})):
+                count = catalog.confirm(root,args.batch)
+            else:
+                count = layout.apply(root,cfg,args.batch)
         else:
             count = curate.apply(root, cfg, args.action, args.batch)
     except (KeyError, ValueError):
@@ -60,6 +72,7 @@ def run(args):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--root")
     commands = cli.add_subparsers(dest="action", required=True)
     commands.add_parser("pending")
     for action in ("accept", "reject", "apply"):

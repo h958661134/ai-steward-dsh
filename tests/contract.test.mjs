@@ -1,3 +1,4 @@
+import { fixture } from './fixture.mjs'
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from 'node:fs'
@@ -72,12 +73,12 @@ after(() => {
 })
 
 test('空库和中文路径', async () => {
-  assert.equal(routes.size, 8)
+  assert.equal(routes.size, 22)
   const tree = await read('tree')
   assert.equal(tree.root, base)
   assert.equal(tree.layout,'repo-first')
   assert.equal(tree.ready,false)
-  assert.equal(tree.version,'2.4')
+  assert.equal(tree.version,'2.5.0')
   assert.deepEqual(tree.groups, [])
   assert.deepEqual((await read('search')).items, [])
   assert.equal((await (await api('detail',{id:'KB-'+'a'.repeat(24)})).json()).error, 'NOT_FOUND')
@@ -178,7 +179,7 @@ test('整批需先读取，拒绝跨库、额外字段、过期和重复提交',
   seed()
   await read('pending')
   const other = join(base, '切换来源')
-  install(other, '2.5')
+  install(other, '2.5.0')
   process.env.AI_STEWARD_SKILL_DIR = other
   assert.equal((await (await api('reject',payload)).json()).error, 'STALE')
   delete process.env.AI_STEWARD_SKILL_DIR
@@ -186,6 +187,64 @@ test('整批需先读取，拒绝跨库、额外字段、过期和重复提交',
   assert.equal((await read('reject',payload)).count,1)
   assert.equal((await api('reject',payload)).status,409)
   assert.deepEqual((await read('pending')).batches,[])
+})
+
+test('T1 目录、分页、来源、逐次写入与撤销',async ()=>{
+  fixture(base)
+  execFileSync(process.platform==='win32'?'python.exe':'python3', [
+    '-I','-B','-S','-X','utf8','-c',
+    "import sys;sys.path.insert(0,'lib/core');import memory as m;m.indexes(m.config()[0])"
+  ],{cwd:repo})
+  const {nodes,library}=await read('catalog')
+  assert.deepEqual(nodes.map(n=>n.name),['通用经验','工程'])
+  assert.deepEqual(nodes.map(n=>n.unconfirmed),[1,1])
+  const call=(key,args={})=>read(key,{...args,library})
+  const {pending}=await call('upgrade-check')
+  assert(pending.some(step=>step.kind==='script'))
+  assert(pending.some(step=>step.kind==='model'))
+  const {done,remaining}=await call('upgrade-apply')
+  assert(done.length>0)
+  for (const step of done) {
+    assert.equal(step.kind,'script')
+    assert.equal(readFileSync(join(base,step.backup)).subarray(0,2).toString(),'PK')
+  }
+  assert.deepEqual(remaining,pending.filter(step=>step.kind==='model'))
+  assert.deepEqual((await call('upgrade-apply')).done,[])
+  const {pages}=await call('pages')
+  assert.equal(pages.length,4)
+  const [a,b]=pages
+  assert.equal((await call('pages',{path:'工程/相册',q:'首帧',limit:1,offset:1})).pages.length,1)
+  assert.equal((await call('pages',{status:'unconfirmed'})).total,2)
+  const {id}=a
+  assert.equal((await call('show',{id})).entry.sources[0].source,'fixture-0#7')
+  assert.equal((await api('move',{library,id,to:b.path,root:base})).status,400)
+  assert.equal((await api('mark',{library,id,status:'merged'})).status,400)
+  assert.equal((await api('pin',{library:'a'.repeat(32),id})).status,409)
+  assert.equal((await api('open',{library,id,file:'../bad'})).status,400)
+  const row=async()=> (await call('show',{id})).entry
+  for(const [op,args,field,want] of [
+    ['rename',{id,title:'全新名称'},'title','全新名称'],
+    ['move',{id,to:b.path},'path',b.path],
+    ['mark',{id,status:'confirmed'},'status','confirmed'],
+    ['mark',{id,status:'outdated'},'status','outdated'],
+    ['pin',{id},'pinned',true],
+    ['merge',{id,into:b.id},'pending',true],
+    ['folder-rename',{path:a.path,to:'新目录'},'path','工程/相册/排障/新目录'],
+    ['folder-merge',{path:a.path,into:b.path},'path',b.path]
+  ]) {
+    const {changed,undo}=await call(op,args)
+    assert(changed.includes(id))
+    assert.equal((await row())[field],want)
+    if(op==='pin') {
+      assert.equal((await call('pages',{status:'pinned'})).pages[0].id,id)
+      const off=await call('pin',{id,off:true})
+      assert.equal((await row()).pinned,false)
+      assert.equal((await api('undo',{library,undo})).status,409)
+      await call('undo',{undo:off.undo})
+    }
+    await call('undo',{undo})
+    assert.equal((await row())[field],a[field])
+  }
 })
 
 function install(dir, version, reviewApi = 1) {
@@ -196,7 +255,7 @@ function install(dir, version, reviewApi = 1) {
     const path = join(scripts, file)
     writeFileSync(path, readFileSync(path,'utf8').replace(from,to))
   }
-  change('browse.py','VERSION = "2.4"', 'VERSION = "' + version + '"')
+  change('browse.py','VERSION = "2.5.0"', 'VERSION = "' + version + '"')
   change('review.py','API = 1','API = ' + reviewApi)
   return scripts
 }
@@ -204,12 +263,12 @@ function install(dir, version, reviewApi = 1) {
 test('未安装时使用内置核心', async () => {
   const tree = await read('tree')
   assert.equal(tree.core.source, 'bundled')
-  assert.equal(tree.version, '2.4')
+  assert.equal(tree.version, '2.5.0')
   assert.equal(join(tree.core.path,'browse.py'), join(repo,'lib/core/browse.py'))
 })
 
 test('兼容用户技能优先于内置核心，工作区更新立即生效', async () => {
-  const personal = install(skillDir(user),'2.5')
+  const personal = install(skillDir(user),'2.5.0')
   assert.equal((await read('tree')).core.path, personal)
   const dir = skillDir(workspace)
   const local = install(dir,'2.6')
@@ -226,7 +285,7 @@ test('首个技能接口不兼容或缺手册协议时直接回退内置', async
     install(skillDir(workspace),version,api)
     const tree = await read('tree')
     assert.equal(tree.core.source,'bundled')
-    assert.equal(tree.version,'2.4')
+    assert.equal(tree.version,'2.5.0')
     assert.equal(tree.core.incompatible,version)
   }
 })
@@ -243,13 +302,11 @@ test('环境变量指定的技能覆盖工作区和用户技能', async () => {
   } finally { delete process.env.AI_STEWARD_SKILL_DIR }
 })
 
-test('名称错误及缺 scripts 的目录跳过，读取 dsh 本地注册目录，支持早期 2.4', async () => {
+test('名称错误及缺 scripts 的目录跳过，读取 dsh 本地注册目录，支持 2.5.0', async () => {
   writeFileSync(join(skillDir(workspace),'SKILL.md'),'---\nname: other\n---\nname: ai-steward')
   rmSync(join(skillDir(user),'scripts'),{recursive:true})
   const dir = join(base,'dsh')
-  const scripts = install(dir,'2.4')
-  const entry = join(scripts,'steward.py')
-  writeFileSync(entry, readFileSync(entry,'utf8').replace('sub.add_parser("version"', 'sub.add_parser("other"'))
+  const scripts = install(dir,'2.5.0')
   catalog = [{name:'ai-steward', resourceBase:{kind:'directory',path:dir}}]
   assert.equal((await read('tree')).core.path,scripts)
   catalog[0].resourceBase.host = 'remote'

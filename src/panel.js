@@ -12,7 +12,6 @@ const icons = {
   reload: 'M16 8a6.5 6.5 0 1 0-.4 5M16 3v5h-5',
   menu: 'M2 3h16v14H2zM8 3v14',
   close: 'M5 5l10 10m0-10L5 15',
-  sort: 'M3 5h8M3 10h6M3 15h4M14 4v12m-3-3 3 3 3-3',
   up: 'M5 12l5-5 5 5',
   tick: 'M3 10l5 5 9-10',
   doc: 'M4 2h8l4 4v12H4zM12 2v5h4M7 10h6M7 13h4',
@@ -86,6 +85,13 @@ function coreStatus(core) {
   return '核心 ' + core.version + ' · ' + source + reason
 }
 
+const within = (value,path) => !path || value===path || value.startsWith(path+'/')
+function handbook(r) {
+  const parts=r.path.split('/')
+  return {...r, project:parts[0]==='工程'?parts[1]||'工程':'通用经验',task:(parts[0]==='工程'?parts[2]:parts[1])||'',sub:parts.at(-1),
+    count:r.occurrences,date:r.updated,pending:r.pending||r.pendingMerge}
+}
+
 function mount(host, requestCore, standalone = false, bridge) {
   let currentCore
   async function api(action, args, signal) {
@@ -95,6 +101,7 @@ function mount(host, requestCore, standalone = false, bridge) {
       status()
     }
     try {
+      if (!standalone && !page && !['catalog','source'].includes(action)) args={...args,library:meta.library}
       const result = await requestCore(action, args, signal)
       update(result.core)
       return result
@@ -121,24 +128,30 @@ function mount(host, requestCore, standalone = false, bridge) {
       <div class="filterbar">
         ${tool('menu','目录与分类','menu')}
         <div class="projects"></div><span class="queue-title"></span>
-        <button class="hot-filter" data-act="hot" title="仅显示出现至少 4 次的手册">${icon('filter')}仅看高频</button>
+        <div class="states">${Object.entries({all:'全部',unconfirmed:'未确认',outdated:'已过时',pinned:'置顶'}).map(([v,t])=>'<button data-state="'+v+'">'+t+'</button>').join('')}</div>
         <button class="query" data-act="clear" title="清空搜索" hidden></button>
         <span class="spacer"></span>
         <span class="sample"></span>
-        ${tool('sort','切换排序方向')}${tool('reload','刷新')}
+        ${tool('reload','刷新')}
       </div>
-      <nav hidden></nav>
+      <div class="workspace">
+      <nav aria-label="目录"></nav>
       <main>
-        <div class="rows" role="listbox" aria-label="条目" tabindex="0"></div>
+        <div class="rows" role="listbox" aria-multiselectable="true" aria-label="条目" tabindex="0"></div>
         <article tabindex="-1"></article>
-      </main>
+      </main></div>
+      <div class="batch" hidden></div><div class="popup" hidden></div>
+      <div class="toast" role="status" hidden></div>
+      <dialog class="editor"></dialog>
+      <section class="upgrades" id="upgrade-list" aria-label="经验库升级" hidden></section>
       <footer>
-        <div class="location"></div><div class="spacer"></div>
+        <div class="location"></div>
+        <button data-act="upgrades" aria-controls="upgrade-list" aria-expanded="false" hidden></button><div class="spacer"></div>
         <span class="hint"><kbd>J</kbd> <kbd>K</kbd> 切换手册　<kbd>V</kbd> 切换视图</span>
         <div class="pod">${tool('minus','缩小')}<button class="percent" data-act="original" title="原始大小"></button>
           ${tool('plus','放大')}${tool('fit','适应窗口','focus')}</div>
       </footer>
-      <dialog aria-label="命令面板">
+      <dialog class="finder" aria-label="命令面板">
         <label class="SearchField-field">${icon('search')}<input class="SearchField-input" type="search" aria-label="搜索" maxlength="240" autocomplete="off" autofocus>
           <button data-act="dismiss"><kbd>Esc</kbd></button></label>
         <div class="choices"></div>
@@ -146,12 +159,14 @@ function mount(host, requestCore, standalone = false, bridge) {
       </dialog>
     </div>`
   const $ = s => root.querySelector(s), all = s => [...root.querySelectorAll(s)]
-  const app = $('.app'), input = $('input'), rows = $('.rows'), article = $('article'), dialog = $('dialog')
-  let page = 0, filters = {}, branches = [], groups = [], items = [], index = 0
-  let meta = {}, ascending = false, active = null, request, detail, timer, delay
-  const open = new Set(), colors = new Map()
-  let first = true, terms = [], writing = false, disposed = false, notice = ''
-  let view = 'wall', hot = false, zoom = null, selected = false, results = [], query = ''
+  const app = $('.app'), input = $('input'), rows = $('.rows'), article = $('article'), dialog = $('.finder')
+  let page=0, path='', branches=[], items=[], index=0, state='all'
+  let meta={}, active=null, request, detail, timer, delay
+  const colors=new Map(), picked=new Set(), open=new Set(['工程','通用经验'])
+  const nav=$('nav'), editor=$('.editor'), popup=$('.popup')
+  let terms=[], writing=false, disposed=false, notice='', anchor=0, storageKey
+  let view='wall', zoom=null, selected=false, results=[], query=''
+  nav.hidden=host.clientWidth<960
   let commandIndex = 0, commands = [], lookup, drag
   const wall = () => !page && view === 'wall'
   const topicName = r => r.sub || r.task || '未分类'
@@ -167,7 +182,7 @@ function mount(host, requestCore, standalone = false, bridge) {
     $('.SegmentedControl-control').style.setProperty('--dsh-segment-index',wall()?0:1)
     for (const el of all('.SegmentedControl-tab')) el.setAttribute('aria-selected',String(el.dataset.act===view))
     for (const el of all('[data-page]')) el.setAttribute('aria-pressed',String(+el.dataset.page===page))
-    $('.hot-filter').setAttribute('aria-pressed',String(hot))
+    for (const el of all('[data-state]')) el.setAttribute('aria-pressed',String(state===el.dataset.state))
     $('.queue-title').textContent=page===1?'批次核对':page===2?'自评记录':''
     $('.sample').textContent = page && (page===2||standalone)?'只读样例':''
     $('.query').hidden = !query
@@ -182,10 +197,8 @@ function mount(host, requestCore, standalone = false, bridge) {
     const re = new RegExp('(' + terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'igu')
     return value.split(re).map((part,i) => i%2 ? '<mark>'+esc(part)+'</mark>' : esc(part)).join('')
   }
-  const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b)
-  const title = () => Object.values(filters).join(' / ') || (page ? names[page] : '全部手册')
   const message = error => '<div class="empty" role="alert">' +
-    (failures[error.message] || '读取失败') + '<button data-act="reload">重试</button></div>'
+    esc(failures[error.message] || error.message || '读取失败') + '<button data-act="reload">重试</button></div>'
   function status() {
     const label = currentCore ? coreStatus(currentCore) : '核心 ' + (meta.version || '—')
     const tooltip = currentCore ? label + '\n' + currentCore.path : label
@@ -193,50 +206,172 @@ function mount(host, requestCore, standalone = false, bridge) {
       '</span><code>' + items.length + ' / ' + (page?results.length:(meta.total??'—')) + '</code><small title="' +
       esc(tooltip) + '">' + esc(label) + '</small>'
   }
-  function navigation() {
-    branches = []
-    const fields = meta.layout === 'task-first' ? ['task','project','sub'] : ['project','task','sub']
-    function branch(group, parent, depth) {
-      if (depth === fields.length) return ''
-      const field = fields[depth], buckets = new Map()
-      for (const g of group) {
-        if (!g[field]) continue
-        if (!buckets.has(g[field])) buckets.set(g[field], [])
-        buckets.get(g[field]).push(g)
-      }
-      let html = ''
-      for (const [label, children] of buckets) {
-        const path = {...parent, [field]:label}, key = JSON.stringify(path)
-        const id = branches.push(path) - 1
-        const expandable = children.some(g => g[fields[depth + 1]])
-        if (first && (id === 0 || depth === 1 && id === 1)) open.add(key)
-        const expanded = open.has(key)
-        const count = children.reduce((n,g) => n + g.count, 0)
-        html += `<div class="branch ${!page && equal(filters,path) ? 'current':''}" style="--depth:${depth}">
-          ${expandable ? '<button aria-label="展开或折叠 ' + esc(label) + '" aria-expanded="' + expanded +
-            '" data-fold="' + id + '">' + icon(expanded?'down':'right') + '</button>' : '<i></i>'}
-          <button data-folder="${id}" title="${esc(label)}">${icon(field === 'project' ? 'repo':'folder')}
-          <span>${esc(label === '_global' ? '全局' : label)}</span><small>${count}</small></button></div>`
-        if (expanded) html += branch(children,path,depth+1)
-      }
-      return html
+  const upgradeButton=$('[data-act=upgrades]'), upgradeList=$('.upgrades')
+  let upgradeItems=[], upgradeResult='', upgradeToken, checkedLibrary
+  function renderUpgrades(expanded=!upgradeList.hidden) {
+    upgradeButton.hidden=!upgradeItems.length
+    upgradeButton.textContent=upgradeItems.length?'库待升级 · '+upgradeItems.length+' 项':''
+    upgradeButton.setAttribute('aria-expanded',String(expanded))
+    upgradeList.hidden=!expanded
+    const scripts=upgradeItems.filter(step=>step.kind==='script')
+    const models=upgradeItems.filter(step=>step.kind==='model')
+    const entries=steps=>steps.map(step=>'<li>'+esc(step.title)+(step.est?' <small>'+esc(step.est)+'</small>':'')+'</li>').join('')
+    upgradeList.innerHTML='<div class="upgrade-head"><b>经验库升级</b>'+tool('close-upgrades','收起升级列表','close')+'</div>'+
+      (upgradeResult?'<div class="upgrade-row"><p>'+esc(upgradeResult)+'</p>'+
+        (upgradeToken?'<button data-act="undo-upgrade">撤销</button>':'')+'</div>':'')+
+      (scripts.length?'<div class="upgrade-row"><div>脚本升级 · 执行前自动备份<ul>'+entries(scripts)+'</ul></div>'+
+        '<button data-act="apply-upgrade">执行'+(scripts.length>1?'全部脚本':'')+'</button></div>':'')+
+      (models.length?'<div class="upgrade-row"><div>在对话里说：升级 AI 管家<ul>'+entries(models)+'</ul></div>'+
+        '<button data-act="quote-upgrade">引用到对话</button></div>':'')
+  }
+  async function checkUpgrades(signal) {
+    if(checkedLibrary===meta.library && checkedLibrary!==undefined) return
+    try {
+      const result=await api('upgrade-check',{library:meta.library},signal)
+      if(signal.aborted) return
+      checkedLibrary=meta.library
+      upgradeItems=result.pending
+      renderUpgrades(upgradeItems.length&&!upgradeList.hidden)
+    } catch(e) {
+      if(!signal.aborted) toast('无法检查升级 · '+(failures[e.message]||e.message))
     }
-    const nav = $('nav'), scroll = nav.scrollTop
-    nav.innerHTML = '<div class="treehead">目录 ' + tool('collapse','全部折叠') + tool('hide','关闭目录','close') +
-      '</div><button class="all" data-act="all">全部手册</button>'+branch(groups,{},0)
-    const projects = [...new Set(groups.map(g=>g.project).filter(Boolean))]
-    $('.projects').innerHTML = [null,...projects].map((s,i)=>{
-      const path = s ? {project:s} : {}
-      const id = branches.push(path)-1
-      return '<button data-folder="'+id+'" aria-pressed="'+equal(filters,path)+'">'+esc(i?(s==='_global'?'全局':s):'全部主题')+'</button>'
-    }).join('') + (filters.task || filters.sub ? '<button data-act="all" aria-pressed="true">'+esc(title())+' ×</button>':'')
+  }
+  async function runUpgrade(undo) {
+    if(writing || (undo?!upgradeToken:!upgradeItems.some(step=>step.kind==='script'))) return
+    writing=true
+    const button=upgradeList.querySelector(undo?'[data-act=undo-upgrade]':'[data-act=apply-upgrade]')
+    button.disabled=true
+    button.textContent='处理中…'
+    try {
+      const result=await api(undo?'undo':'upgrade-apply',{library:meta.library,...(undo?{undo:upgradeToken}:{})})
+      if(disposed) return
+      if(undo) {
+        upgradeToken=null
+        upgradeResult='已撤销脚本升级'
+        checkedLibrary=undefined
+      } else {
+        upgradeToken=result.undo
+        upgradeItems=result.remaining
+        const backups=[result.backup,...(result.backups||[]),...result.done.map(step=>step.backup)].filter(Boolean)
+        upgradeResult='已执行 '+result.done.length+' 项脚本升级'+(backups.length?' · 备份位置 '+[...new Set(backups)].join('、'):'')
+        lastWrite=null
+        undoStack.length=0
+      }
+      renderUpgrades(true)
+      await refresh(true)
+    } catch(e) {
+      if(!disposed) {
+        upgradeResult=failures[e.message]||e.message
+        renderUpgrades(true)
+      }
+    } finally {writing=false}
+  }
+  function directories(nodes=meta.nodes) {
+    return (nodes||[]).flatMap(n=>[n,...directories(n.children||[])])
+  }
+  function navigation(focus) {
+    branches=[]
+    const counts=new Map()
+    const filtered=query||state!=='all'
+    if (filtered) for (const r of results) {
+      let dir=''
+      for (const part of r.path.split('/')) {
+        dir=dir?dir+'/'+part:part
+        if (!counts.has(dir)) counts.set(dir,{count:0,unconfirmed:0})
+        const c=counts.get(dir)
+        c.count++
+        if (r.status==='unconfirmed') c.unconfirmed++
+      }
+    }
+    function branch(n,depth) {
+      const count=filtered?counts.get(n.path):n
+      if (!count) return ''
+      const id=branches.push(n)-1
+      const expanded=open.has(n.path)
+      const expandable=n.children?.some(x=>!filtered||counts.has(x.path))
+      return '<div class="branch '+(path===n.path?'current':'')+'" style="--depth:'+depth+'">'+
+        (expandable?'<button tabindex="-1" aria-label="展开或折叠 '+esc(n.name)+'" data-fold="'+id+'" aria-expanded="'+expanded+'">'+icon(expanded?'down':'right')+'</button>':'<i></i>')+
+        '<button data-folder="'+id+'" title="'+esc(n.path)+'" aria-current="'+(path===n.path)+'">'+icon(depth===1&&n.path.startsWith('工程/')?'repo':'folder')+
+        '<span>'+highlight(n.name)+'</span><small title="页数 / 未确认">'+count.count+' / '+count.unconfirmed+'</small></button>'+
+        (depth?'<button data-more="'+id+'" aria-label="目录操作">⋯</button>':'')+'</div>'+
+        (expanded?(n.children||[]).map(x=>branch(x,depth+1)).join(''):'')
+    }
+    const scroll=nav.scrollTop
+    nav.innerHTML='<div class="treehead">目录　页 / 未确认'+tool('collapse','全部折叠')+tool('hide','关闭目录','close')+'</div>'+
+      [...(meta.nodes||[])].sort((a,b)=>Number(b.path==='通用经验')-Number(a.path==='通用经验')).map(n=>branch(n,0)).join('')
+    nav.scrollTop=scroll
+    if (focus) nav.querySelector('[data-folder="'+branches.findIndex(n=>n.path===focus)+'"]')?.focus()
+    const parts=path?path.split('/'):[]
+    $('.projects').innerHTML=['手册',...parts].map((s,i)=>'<button data-crumb="'+i+'">'+esc(s)+'</button>').join(icon('right'))
+    $('.projects').scrollLeft=$('.projects').scrollWidth
     syncView()
-    if (groups.length) first = false
-    nav.scrollTop = scroll
+  }
+  function remember() {
+    try { localStorage.setItem(storageKey,JSON.stringify([...open])) } catch {}
+  }
+  function toggle(n) {
+    open.has(n.path)?open.delete(n.path):open.add(n.path)
+    remember()
+    navigation(n.path)
+  }
+  function browse(next) {
+    path=next
+    if (path) open.add(path)
+    remember()
+    if (host.clientWidth<960) nav.hidden=true
+    filter()
+    if (nav.hidden||!path) rows.focus()
+    else navigation(path)
   }
 
-
+  let virtual, paintFrame
+  rows.onscroll=()=>{
+    cancelAnimationFrame(paintFrame)
+    if (virtual) paintFrame=requestAnimationFrame(()=>virtual?.paint())
+  }
+  function windowed(card,line) {
+    const area=document.createElement('div')
+    area.className='virtual'
+    rows.replaceChildren(area)
+    let cols, height, start, end, s
+    function paint() {
+      const first=Math.max(0,Math.floor(rows.scrollTop/height)-3)
+      const last=Math.ceil((rows.scrollTop+rows.clientHeight)/height)+3
+      if (start===first && end===last) return
+      start=first
+      end=last
+      let html=''
+      for(let i=start*cols;i<Math.min(items.length,end*cols);i++) {
+        const r=items[i]
+        html+='<div style="position:absolute;top:'+Math.floor(i/cols)*height+'px;left:'+(i%cols)*100/cols+'%;width:'+100/cols+'%">'+
+          (wall()?'<section data-g="'+color(r)+'" style="zoom:'+s+'"><b>'+highlight(topicName(r))+'</b>'+card(i)+'</section>':line(r,i))+'</div>'
+      }
+      area.innerHTML=html
+      paintSelection()
+    }
+    return {paint,resize(){
+      s=wall()?zoom??Math.min(1,rows.clientWidth/390):1
+      cols=wall()?Math.max(1,Math.floor(rows.clientWidth/(360*s))):1
+      height=wall()?Math.ceil(210*s):56
+      area.style.height=Math.ceil(items.length/cols)*height+'px'
+      area.style.minWidth=wall()?340*s+'px':'0'
+      $('.percent').textContent=Math.round(s*100)+'%'
+      for (const key of ['minus','plus']) $('[data-act='+key+']').disabled=false
+      start=-1
+      paint()
+    },reveal(i){
+      const top=Math.floor(i/cols)*height
+      if(top<rows.scrollTop || top+height>rows.scrollTop+rows.clientHeight) rows.scrollTop=top
+      paint()
+    }}
+  }
+  function badge(r) {
+    if(page) return ''
+    return [r.pinned?'置顶':'',r.pending?'待重整':'',({unconfirmed:'未确认',outdated:'已过时'})[r.status]].filter(Boolean)
+      .map(t=>'<em>'+t+'</em>').join('')
+  }
   function scale() {
+    if (virtual) return virtual.resize()
     const board = $('.board')
     if (!board) return
     const w = rows.clientWidth, n = Math.max(1,Math.min(board.childElementCount,w<680?1:w<1090?2:3))
@@ -251,22 +386,25 @@ function mount(host, requestCore, standalone = false, bridge) {
   function renderList() {
     syncView()
     status()
-    const sort = $('[data-act=sort]')
-    sort.disabled = items.length<2 || (page===1 && !standalone)
-    sort.classList.toggle('asc',ascending)
-    sort.title = sort.ariaLabel = page ? '切换顺序' : ascending ? '按出现次数从高到低' : '按出现次数从低到高'
     const attrs = i => 'role="option" aria-selected="false" id="row'+i+'" data-row="'+i+'" data-g="'+color(items[i])+'"'
     function card(i) {
       const r = items[i]
       return `<div ${attrs(i)} class="card ${r.count>=4?'hot':''}" style="--weight:${weight(r.count)}%;--tilt:${[-.9,.35,.5,-.25,-.4,.6,.4,-.7,-.55,.4,.7,-.3][i%12]}deg">
-        <b>${highlight(r.title)}</b><p>${highlight(r.summary)}</p><div class="meta"><span>${highlight(r.project)} · ${highlight(r.task)}</span>
+        <b>${badge(r)}${highlight(r.title)}</b><p>${highlight(r.summary)}</p><div class="meta"><span>${highlight([r.project,r.task].filter(Boolean).join(" · "))}</span>
         <span class="freq">${icon('link')}出现 <code>${esc(r.count)}</code> 次</span></div></div>`
     }
     function line(r,i) {
       const label = page ? r.stale?'已过期':r.task : r.count+' 次'
       const summary = page ? [r.project, r.kind==='merge'?'核对原文与合并稿':r.library?'核对目录变更':r.date].filter(Boolean).join(' · ') : r.summary
       return `<div ${attrs(i)} class="line" title="${esc(r.title+' · '+summary)}">
-        <i></i><div><b>${highlight(r.title)}</b><p>${highlight(summary)}</p></div><small>${esc(label)}</small></div>`
+        <i></i><div><b>${badge(r)}${highlight(r.title)}</b><p>${highlight(summary)}</p></div><small>${esc(label)}</small></div>`
+    }
+    virtual=null
+    if (!page && items.length>300) {
+      virtual=windowed(card,line)
+      scale()
+      select(index)
+      return
     }
     let html
     if (wall()) {
@@ -278,9 +416,9 @@ function mount(host, requestCore, standalone = false, bridge) {
       html = items.map(line).join('')
     }
     const empty = !page && !meta.ready ? '还没有手册。请让 AI 管家重整经验手册，再刷新此页。' :
-      query || hot ? '没有匹配的条目' : '暂无条目'
+      query || state!=='all' ? '没有匹配的条目' : '暂无条目'
     rows.innerHTML = (notice ? '<div role="status">'+esc(notice)+'</div>' : '') +
-      (items.length ? html : '<div class="empty">'+empty+(query||hot?'<button data-act="all">清除筛选</button>':'')+'</div>')
+      (items.length ? html : '<div class="empty">'+empty+(query||state!=='all'?'<button data-act="all">清除筛选</button>':'')+'</div>')
     notice = ''
     scale()
     select(index)
@@ -305,10 +443,11 @@ function mount(host, requestCore, standalone = false, bridge) {
     }
     $('#row'+index)?.setAttribute('aria-selected','false')
     index = Math.min(items.length - 1, Math.max(0, i))
+    virtual?.reveal(index)
     const node = $('#row'+index)
-    node.setAttribute('aria-selected',String(!wall()||selected))
+    paintSelection()
     rows.setAttribute('aria-activedescendant', node.id)
-    if (!wall() || selected) node.scrollIntoView({block:'nearest',inline:'nearest'})
+    if (!virtual&&(!wall() || selected)) node.scrollIntoView({block:'nearest',inline:'nearest'})
     if (wall()) {
       active = null
       article.innerHTML = ''
@@ -326,10 +465,11 @@ function mount(host, requestCore, standalone = false, bridge) {
     async function show() {
       try {
         const r = items[index]
-        const data = page ? r : (await api('detail',{id:r.id},controller.signal)).entry
+        const data = page ? r : (await api('show',{id:r.id},controller.signal)).entry
         if (controller.signal.aborted) return
-        active = data
-        renderDetail(data)
+        active = page?data:{...r,...data,path:r.path,count:r.count,date:r.date}
+        renderDetail(active)
+        if (sourceTarget===r.id) revealSources()
       } catch (e) {
         if (!controller.signal.aborted) article.innerHTML = message(e)
       }
@@ -348,12 +488,12 @@ function mount(host, requestCore, standalone = false, bridge) {
       <div class="refline"><button data-source="${i}" aria-expanded="false">${icon('right')}<span>${esc(s.source)}</span>
         <time>${esc(s.date)}</time></button>${tool('cite','复制来源','copy')}</div>
       <div class="original" hidden></div></div>`).join('')
-    article.innerHTML = `<div class="bar">${tool('back','返回列表')}<b>${esc(r.project+' / '+r.task+' / '+r.sub)}</b>${tool('wall','返回卡片墙','close')}
+    article.innerHTML = `<div class="bar">${tool('back','返回列表')}<b>${esc(r.path.split('/').join(' / '))}</b>${tool('wall','返回卡片墙','close')}
       ${tool('copy','复制手册页')}${tool('prev','上一条','up')}${tool('next','下一条','down')}</div>
       <div class="content lesson-body">${sticker(color(r),'d')}
         <h2>${highlight(r.title)}</h2>
-        <div class="when">出现 ${r.count} 次 · 最近一次 ${esc(r.date)}</div>
-        <div class="conclusion"><b>结论</b>${highlight(r.summary)}</div>${body}
+        <div class="when">${badge(r)}出现 ${r.count} 次 · 最近一次 ${esc(r.date)}</div>
+        <div class="ops">${buttons(r)}</div><div class="conclusion"><b>结论</b>${highlight(r.summary)}</div>${body}
         <details class="references"><summary>来源会话　<code>${r.sources.length}</code></summary>${sources}</details>
       </div>`
     $('[data-act=prev]').disabled = !index
@@ -408,75 +548,95 @@ function mount(host, requestCore, standalone = false, bridge) {
   }
 
 
-  async function refresh(tree=false, target=null) {
+  function filter(target=null) {
+    index=anchor=0
+    selected=false
+    picked.clear()
+    app.dataset.pane='list'
+    items=page?results:results.filter(r=>within(r.path,path))
+    if (target) {
+      index=anchor=Math.max(0,items.findIndex(x=>x.id===target))
+      if (!page) view='list'
+      app.dataset.pane='detail'
+    }
+    rows.scrollTop=0
+    navigation()
+    renderList()
+    if (target && items.length) article.focus({preventScroll:true})
+  }
+  async function loadPages(q,signal,firstOnly=false,allStates=false) {
+    const list=[]
+    while(!signal.aborted) {
+      const data=await api('pages',{q,...(allStates||state==='all'?{}:{status:state}),offset:list.length,limit:200},signal)
+      list.push(...data.pages.map(handbook))
+      if (firstOnly || !data.pages.length || list.length>=data.total) break
+    }
+    return list
+  }
+  async function refresh(tree=false,target=null) {
     clearTimeout(timer)
     clearTimeout(delay)
     request?.abort()
     detail?.abort()
-    const controller = request = new AbortController()
-    const signal = controller.signal
-    index = 0
-    selected=false
-    active=null
+    const controller=request=new AbortController()
+    const signal=controller.signal
+    active=virtual=null
+    picked.clear()
+    $('.batch').hidden=true
+    items=[]
     results=[]
-    items = []
-    app.dataset.pane = 'list'
-    $('[data-act=sort]').disabled = true
     syncView()
-    rows.innerHTML = '<div class="empty">读取中…</div>'
-    article.innerHTML = ''
+    rows.innerHTML='<div class="empty">读取中…</div>'
+    article.innerHTML=''
     try {
-      if ((!page && !meta.version) || (page!==2 && tree)) {
-        const data = await api('tree',{},signal)
+      if (!page && (!meta.nodes||tree)) {
+        const data=await api('catalog',{},signal)
         if (signal.aborted) return
-        meta = data
-        groups = meta.groups
-        for (const group of groups) {
-          const name=topicName(group)
-          if (!colors.has(name)) colors.set(name,colors.size%6)
+        if (meta.library && meta.library!==data.library) {lastWrite=null;undoStack.length=0}
+        if (meta.library && meta.library!==data.library) {
+          upgradeItems=[]
+          upgradeResult=''
+          upgradeToken=null
+          renderUpgrades(false)
         }
-        navigation()
-        status()
+        meta=data
+        await checkUpgrades(signal)
+        if(signal.aborted) return
+        const key='steward.tree.'+meta.root
+        if(key!==storageKey) {
+          storageKey=key
+          try {
+            const saved=JSON.parse(localStorage.getItem(key))
+            if(Array.isArray(saved)) {
+              open.clear()
+              saved.forEach(s=>open.add(s))
+            }
+          } catch {}
+        }
+        if (path&&!directories().some(n=>n.path===path)) path=''
       }
-      const text = query
-      const source = page===1 && !standalone ? pendingRows(await api('pending',{},signal)) : queues[page]
-      const result = page ? source.filter(r => Object.values(r).join(' ').includes(text)) :
-        (await api('search',{...filters,text},signal)).items
+      const source=page===1&&!standalone?pendingRows(await api('pending',{},signal)):queues[page]
+      const result=page?source.filter(r=>Object.values(r).join(' ').includes(query)):await loadPages(query,signal)
       if (signal.aborted) return
-      terms = text.split(/\s+/).filter(Boolean)
-      results = result
-      if (target) hot=false
-      items = hot ? result.filter(x=>x.count>=4) : [...result]
-      if (ascending) items.reverse()
-      if (target) {
-        if (!page) view='list'
-        index=Math.max(0,items.findIndex(x=>x.id===target))
-      }
-      rows.scrollTop = 0
-      $('[data-act=sort]').disabled = items.length < 2 || (page===1 && !standalone)
-      renderList()
-      if (target && items.length) {
-        app.dataset.pane = 'detail'
-        article.focus({preventScroll:true})
-      }
-    } catch (e) {
-      if (!signal.aborted) rows.innerHTML = message(e)
+      terms=query.split(/\s+/).filter(Boolean)
+      results=result
+      if (!page && query && !results.some(r=>within(r.path,path))) path=''
+      filter(target)
+    } catch(e) {
+      if (!signal.aborted) rows.innerHTML=message(e)
     }
   }
-
-
-  function switchTo(i, path={}) {
-    const leaving = page===1 && !standalone && i===0
-    if (page!==i) { query = ''; ascending = false; hot=false }
-    page = i
-    filters = path
-    $('nav').hidden=true
+  function switchTo(i) {
+    const leaving=page===1&&!standalone&&i===0
+    if(page!==i) { query=''; state='all'; $('.toast').hidden=true; popup.hidden=true }
+    page=i
+    path=''
     navigation()
     refresh(leaving)
     rows.focus()
   }
   if (bridge) bridge.switchPage = i => {
-    if (!writing && !dialog.open) switchTo(i)
+    if (!writing && !dialog.open && !editor.open) switchTo(i)
   }
   function choose(n) {
     const options=all('[data-choice]')
@@ -488,14 +648,14 @@ function mount(host, requestCore, standalone = false, bridge) {
   }
   function commandResults(text,entries) {
     const actions = [
-      ...(!page ? [[wall()?'list':'wall',wall()?'列表与详情':'主题卡片墙','V'],['hot',hot?'显示所有频次':'仅看高频问题','']] : []),
+      ...(!page ? [[wall()?'list':'wall',wall()?'列表与详情':'主题卡片墙','V']] : []),
       ...names.map((s,i)=>['page'+i,s,'']).filter((_,i)=>i!==page),
       ['reload','刷新',''],...(standalone?[['theme','切换明暗主题','']]:[])
     ].filter(([,name])=>name.includes(text))
     commands = [
       ...(text?[{act:'search',title:'筛选「'+text+'」',glyph:'search'}]:[]),
       ...actions.map(([act,title,key])=>({act,title,key,glyph:act==='list'||act==='wall'?act:'right'})),
-      ...entries.map(r=>({act:'jump',id:r.id,title:r.title,key:r.project||r.task,glyph:'doc',g:color(r)}))
+      ...entries.slice(0,40).map(r=>({act:'jump',id:r.id,title:r.title,key:r.project||r.task,glyph:'doc',g:color(r)}))
     ]
     $('.choices').innerHTML = commands.map((r,i)=>
       `<button data-choice="${i}" data-g="${r.g??0}">${r.act==='jump'?'<i></i>':icon(r.glyph)}<span>${esc(r.title)}</span><small>${esc(r.key)}</small></button>`
@@ -517,8 +677,8 @@ function mount(host, requestCore, standalone = false, bridge) {
     const {signal}=lookup=new AbortController()
     timer=setTimeout(async()=>{
       try {
-        const data=await api('search',{text,...filters},signal)
-        if (!signal.aborted) commandResults(text,data.items)
+        const matches=await loadPages(text,signal,true)
+        if (!signal.aborted) commandResults(text,matches)
       } catch(err) {
         if (!signal.aborted) $('.choices').textContent=failures[err.message]||'搜索失败'
       }
@@ -534,6 +694,7 @@ function mount(host, requestCore, standalone = false, bridge) {
     if (!cmd && !text) return
     closePanel()
     if (!cmd || cmd.act==='search' || cmd.act==='jump') {
+      if (!page) path=""
       query=text
       return refresh(false,cmd?.id)
     }
@@ -542,7 +703,6 @@ function mount(host, requestCore, standalone = false, bridge) {
   }
   function openPanel() {
     if (dialog.open) return
-    $('nav').hidden=true
     input.value=query
     dialog.showModal()
     input.focus()
@@ -553,6 +713,182 @@ function mount(host, requestCore, standalone = false, bridge) {
   $('.choices').onpointermove = e => {
     const el=e.target.closest('[data-choice]')
     if (el&&!el.classList.contains('chosen')) choose(+el.dataset.choice)
+  }
+
+  const operations={
+    quote:['引用到对话','Q'],open:['打开原文件','O'],move:['移动到…','M'],rename:['重命名','F2'],
+    pin:['置顶','P'],confirmed:['标记已确认','C'],outdated:['标记已过时','D'],merge:['合并到…','G'],sources:['来源会话','S'],
+    'folder-rename':['重命名目录','F2'],'folder-merge':['合并目录到…','G']
+  }
+  const batchOps=['move','confirmed','outdated']
+  let sourceTarget, toastTimer, context, lastWrite
+  const undoStack=[]
+  function buttons(r,folder=false,batch=false) {
+    return Object.entries(operations).filter(([key])=>folder===key.startsWith('folder-')&&(!batch||batchOps.includes(key)))
+      .map(([key,[name,shortcut]])=>{
+        const label=key==='pin'&&r.pinned?'取消置顶':name
+        return '<button data-op="'+key+'" title="'+label+' ('+shortcut+')">'+label+'<kbd>'+shortcut+'</kbd></button>'
+      }).join('')
+  }
+  function paintSelection() {
+    for (const el of rows.querySelectorAll('[data-row]')) {
+      const i=+el.dataset.row
+      el.setAttribute('aria-selected',String(picked.size?picked.has(items[i].id):i===index&&(!wall()||selected)))
+    }
+    const bar=$('.batch')
+    if (!picked.size) {bar.hidden=true;return}
+    if(bar.hidden||+bar.dataset.count!==picked.size) {
+      bar.dataset.count=picked.size
+      bar.innerHTML='已选 '+picked.size+' 页'+buttons({},false,true)+tool('reset','取消多选','close')
+    }
+    bar.hidden=false
+  }
+  function toast(text,undo=false) {
+    const el=$('.toast')
+    clearTimeout(toastTimer)
+    el.innerHTML=esc(text)+(undo?' · <button data-act="undo">撤销</button>':'')
+    el.hidden=false
+    toastTimer=setTimeout(()=>el.hidden=true,undo?15000:4200)
+  }
+  function menu(r,x,y,folder=false) {
+    context=r
+    popup.innerHTML=buttons(r,folder,!folder&&picked.has(r.id))
+    popup.hidden=false
+    const box=app.getBoundingClientRect()
+    popup.style.left=Math.max(0,Math.min(x-box.left,box.width-popup.offsetWidth-5))+'px'
+    popup.style.top=Math.max(0,Math.min(y-box.top,box.height-popup.offsetHeight-5))+'px'
+    popup.querySelector('button').focus()
+  }
+  app.oncontextmenu=e=>{
+    const el=e.target.closest('[data-row],[data-folder]')
+    if (page||!el||writing) return
+    e.preventDefault()
+    if (el.dataset.folder!=null) {
+      const n=branches[el.dataset.folder]
+      if(n.path.includes('/')) menu(n,e.clientX,e.clientY,true)
+    } else menu(items[el.dataset.row],e.clientX,e.clientY)
+  }
+  function revealSources() {
+    sourceTarget=null
+    const refs=$('.references')
+    refs.open=true
+    refs.scrollIntoView({block:'nearest'})
+    refs.querySelector('summary').focus()
+  }
+  async function commit(action,payloads,label) {
+    if(writing) return
+    writing=true
+    let done=0, error, receipt
+    const tokens=[]
+    const before=path, expanded=[...open]
+    toast('处理中…')
+    try {
+      if(payloads.length>20 && !standalone) {
+        const ok=window.confirm('本次将逐页写入 '+payloads.length+' 页，核心只保留最近 20 步撤销。继续吗？')
+        if(!ok) { $('.toast').hidden=true; return }
+      }
+      for(const payload of payloads) {
+        receipt=await api(action,payload)
+        tokens.unshift(receipt.undo)
+        done++
+        if(disposed) return
+      }
+    } catch(e) {error=failures[e.message]||e.message}
+    finally {writing=false}
+    if(disposed) return
+    if(done) {
+      if(upgradeToken) { upgradeToken=null;renderUpgrades() }
+      if(action==='undo') {
+        path=lastWrite.before
+        open.clear()
+        lastWrite.expanded.forEach(p=>open.add(p))
+        remember()
+        lastWrite.tokens.splice(0,done)
+        if(!lastWrite.tokens.length) lastWrite=undoStack.pop()
+      } else {
+        if(lastWrite) undoStack.push(lastWrite)
+        if(undoStack.length>19) undoStack.shift()
+        lastWrite={before,expanded,tokens:tokens.slice(0,20)}
+        if(action.startsWith('folder-')) {
+          const a=payloads[0]
+          const destination=a.into||a.path.slice(0,a.path.lastIndexOf('/')+1)+a.to
+          const remap=p=>within(p,a.path)?destination+p.slice(a.path.length):p
+          path=remap(path)
+          for(const key of [...open]) if(within(key,a.path)) {
+            open.delete(key)
+            open.add(remap(key))
+          }
+          remember()
+        }
+      }
+      const id=items[index]?.id
+      refresh(true,!wall()&&app.dataset.pane==='detail'?id:null)
+    }
+    toast((done?label+(payloads.length>1?' '+done+'/'+payloads.length:''):'')+(error?' '+error:''),done>0&&!!lastWrite)
+  }
+  function undo() {
+    if(lastWrite&&!page) commit('undo',lastWrite.tokens.map(undo=>({undo})),'已撤销')
+  }
+  async function quoteText(text) {
+    try { if(bridge?.quote?.(text)) return toast('已引用到当前会话草稿') } catch {}
+    try {await navigator.clipboard.writeText(text);toast('已复制，请粘贴到对话')}
+    catch {toast('复制失败，请检查剪贴板权限')}
+    return
+  }
+  async function operate(key,r,batch=false) {
+    if(writing||!r) return
+    popup.hidden=true
+    const ids=batch?[...picked]:[r.id]
+    if(key==='sources') {
+      sourceTarget=r.id
+      return select(items.findIndex(x=>x.id===r.id),true)
+    }
+    if(key==='quote') return quoteText(r.title+'\n'+r.summary)
+    if(key==='open') {
+      try {await api('open',{id:r.id})}
+      catch(e) {toast(failures[e.message]||e.message)}
+      return
+    }
+    if(key==='pin') return commit(key,[{id:r.id,off:r.pinned}],r.pinned?'已取消置顶':'已置顶')
+    if(['confirmed','outdated'].includes(key)) return commit('mark',ids.map(id=>({id,status:key})),key==='confirmed'?'已确认':'已标记为过时')
+    const rename=key.endsWith('rename')
+    const merging=key==='merge'
+    let choices=rename?[]:directories().filter(n=>key==='folder-merge'?n.count&&!within(n.path,r.path):batch||n.path!==r.path)
+      .map(n=>[n.path,n.path])
+    editor.innerHTML='<form><h3>'+operations[key][0]+'</h3><p>'+esc(batch?'已选 '+ids.length+' 页':r.title||r.path)+'</p>'+
+      (merging?'<p>两页将标为待重整，下次整理时生效。</p>':'')+
+      '<input required maxlength="240" aria-label="名称或搜索" placeholder="'+(rename?'新名称':'搜索目标')+'">'+
+      (rename?'':'<select size="7" required aria-label="选择目标"></select>')+
+      '<div class="actions"><button type="submit">确定</button><button type="button" data-act="cancel-edit">取消</button></div></form>'
+    const field=editor.querySelector('input'), list=editor.querySelector('select')
+    field.required=rename
+    if(rename) field.value=r.title||r.name
+    function options() {
+      list.innerHTML=choices.filter(([,label])=>label.toLowerCase().includes(field.value.trim().toLowerCase())).map(([id,t])=>'<option value="'+esc(id)+'">'+esc(t)+'</option>').join('')
+      if(list.length) list.selectedIndex=0
+      else list.add(new Option('没有匹配的目标',''))
+      editor.querySelector('[type=submit]').disabled=!list.value
+    }
+    if(list) {options();field.oninput=options}
+    editor.showModal()
+    field.select()
+    editor.querySelector('form').onsubmit=e=>{
+      e.preventDefault()
+      const value=rename?field.value.trim():list.value
+      if(!value)return
+      editor.close()
+      if(key==='move') return commit(key,ids.map(id=>({id,to:value})),'已移动')
+      if(key==='rename') return commit(key,[{id:r.id,title:value}],'已重命名')
+      if(merging) return commit(key,[{id:r.id,into:value}],'已标记待重整')
+      commit(key,[{path:r.path,[rename?'to':'into']:value}],rename?'目录已重命名':'目录已合并')
+    }
+    if(merging) {
+      try {
+        const data=query||state!=='all'?await loadPages('',request.signal,false,true):results
+        choices=data.filter(x=>x.id!==r.id&&!x.pending).map(x=>[x.id,x.title+' · '+x.path])
+        options()
+      } catch(e) {editor.close();toast(e.message)}
+    }
   }
 
   app.onclick = async e => {
@@ -569,15 +905,28 @@ function mount(host, requestCore, standalone = false, bridge) {
       return
     }
     if (act==='list'||act==='wall') return changeView(act)
-    if (act==='hot'||act==='clear'||act==='all') {
-      if (act!=='hot') query=''
-      if (act!=='clear') hot=act==='hot'&&!hot
-      if (act==='all') return switchTo(page)
+    if(act==='cancel-edit') return editor.close()
+    if(act==='upgrades') return renderUpgrades(upgradeList.hidden)
+    if(act==='close-upgrades') return renderUpgrades(false)
+    if(act==='apply-upgrade'||act==='undo-upgrade') return runUpgrade(act==='undo-upgrade')
+    if(act==='quote-upgrade') return quoteText('升级 AI 管家')
+    if(act==='undo') return undo()
+    if(act==='reset') {picked.clear();paintSelection();return}
+    if(el.dataset.op) {
+      const r=popup.contains(el)?context:items[index]
+      return operate(el.dataset.op,r,!!picked.size&&(el.closest('.batch')||picked.has(r?.id))&&batchOps.includes(el.dataset.op))
+    }
+    if(el.dataset.state) { state=el.dataset.state;return refresh() }
+    if(act==='clear'||act==='all') {
+      query=''
+      if(act==='all') {state='all';path=''}
       return refresh()
     }
+    if(el.dataset.more!=null) return menu(branches[el.dataset.more],e.clientX,e.clientY,true)
+    if(el.dataset.crumb!=null) return browse(path.split('/').slice(0,+el.dataset.crumb).join('/'))
     if (act==='menu'||act==='hide') {
       $('nav').hidden=act==='hide'||!$('nav').hidden
-      if (!$('nav').hidden) $('nav button').focus()
+      if (!nav.hidden) (nav.querySelector('[aria-current=true]')||nav.querySelector('[data-folder]'))?.focus()
       return
     }
     if (['fit','plus','minus','original'].includes(act)) {
@@ -620,29 +969,32 @@ function mount(host, requestCore, standalone = false, bridge) {
     }
     if (!page && el.dataset.source !== undefined) return toggleSource(el)
     if (p !== undefined) return switchTo(+p)
-    if (folder !== undefined) {
-      open.add(JSON.stringify(branches[folder]))
-      return switchTo(0,branches[folder])
+    if(folder!=null) return browse(branches[folder].path)
+    if(fold!=null) return toggle(branches[fold])
+    if(row!=null) {
+      if(!page && (e.shiftKey||e.ctrlKey||e.metaKey)) {
+        if(e.shiftKey) {
+          picked.clear()
+          for(let i=Math.min(anchor,+row);i<=Math.max(anchor,+row);i++) picked.add(items[i].id)
+        } else {
+          if (!picked.size&&selected&&anchor!==+row) picked.add(items[anchor].id)
+          const id=items[row].id
+          picked.has(id)?picked.delete(id):picked.add(id)
+          anchor=+row
+        }
+        paintSelection()
+        rows.focus({preventScroll:true})
+        return
+      }
+      picked.clear()
+      selected=true
+      anchor=+row
+      return select(+row,true)
     }
-    if (fold !== undefined) {
-      const key = JSON.stringify(branches[fold])
-      open.has(key) ? open.delete(key) : open.add(key)
-      navigation()
-      return
-    }
-    if (row !== undefined) return select(+row,true)
-    if (act === 'collapse') { open.clear(); navigation() }
-    if (act === 'reload') refresh(true)
+    if(act==='collapse') {open.clear();remember();navigation()}
+    if (act === 'reload') {checkedLibrary=undefined;refresh(true)}
     if (act === 'back') { app.dataset.pane = 'list'; rows.focus(); $('#row'+index)?.scrollIntoView({block:'nearest'}) }
     if (act === 'prev' || act === 'next') select(index + (act==='next'?1:-1),true)
-    if (act === 'sort') {
-      ascending = !ascending
-      items.reverse()
-      selected=false
-      index = 0
-      renderList()
-      rows.focus()
-    }
     if ((act === 'copy' || act === 'cite') && active) {
       try {
         await navigator.clipboard.writeText(act === 'cite' ? (page ? el.previousElementSibling.textContent :
@@ -658,7 +1010,7 @@ function mount(host, requestCore, standalone = false, bridge) {
   function walk(k) {
     let next=index+(['k','ArrowLeft','ArrowUp'].includes(k)?-1:1)
     if (wall() && !selected) next=index
-    else if (wall() && k.startsWith('Arrow')) {
+    else if (wall() && $('#row'+index) && k.startsWith('Arrow')) {
       const rect=$('#row'+index).getBoundingClientRect()
       const across=['ArrowLeft','ArrowRight'].includes(k), sign=next-index
       let best=Infinity
@@ -672,6 +1024,7 @@ function mount(host, requestCore, standalone = false, bridge) {
     selected=true
     if (app.dataset.pane!=='detail'||host.clientWidth>=740) rows.focus({preventScroll:true})
     select(next,false,true)
+    anchor=index
   }
   function keyboard(e) {
     if (writing||disposed||e.isComposing||!host.isConnected||!host.clientWidth) return
@@ -680,19 +1033,47 @@ function mount(host, requestCore, standalone = false, bridge) {
     if (e.target!==host && e.target!==document.body && !host.contains(e.target)) {
       if (!command||e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog]')) return
     }
-    if (dialog.open) {
+    if (editor.open) return
+    if (nav.contains(root.activeElement)&&k==='Enter') return
+    const focus=root.activeElement
+    const node=branches[focus?.dataset.folder]
+    if (!popup.hidden) {
+      if(k==='Escape') {popup.hidden=true;rows.focus()}
+      else if(['ArrowUp','ArrowDown'].includes(k)) {
+        const buttons=all('.popup button')
+        buttons[(buttons.indexOf(focus)+(k==='ArrowUp'?-1:1)+buttons.length)%buttons.length].focus()
+      } else return
+    } else if(node&&k.startsWith('Arrow')) {
+      const at=branches.indexOf(node)
+      const expanded=nav.querySelector('[data-fold="'+at+'"]')?.getAttribute('aria-expanded')
+      if(k==='ArrowRight'&&expanded==='false') toggle(node)
+      else if(k==='ArrowLeft'&&expanded==='true') toggle(node)
+      else {
+        const dest=k==='ArrowLeft'?branches.findIndex(n=>n.path===node.path.split('/').slice(0,-1).join('/')):
+          k==='ArrowRight'&&!expanded?at:at+(k==='ArrowUp'?-1:1)
+        nav.querySelector('[data-folder="'+dest+'"]')?.focus()
+      }
+    } else if (dialog.open) {
       if (k==='Escape') closePanel()
       else if (k==='ArrowUp'||k==='ArrowDown') choose(commandIndex+(k==='ArrowUp'?-1:1))
       else if (k==='Enter' && root.activeElement===input) execute(commandIndex)
       else return
     } else if (command || k==='/') openPanel()
+    else if (!page&&(e.ctrlKey||e.metaKey)&&k==='z'&&lastWrite) undo()
     else if (e.ctrlKey||e.altKey||e.metaKey) return
+    else if (!page && !e.repeat && Object.values(operations).some(([,s])=>s===k.toUpperCase())) {
+      const op=Object.keys(operations).find(key=>key.startsWith('folder-')===!!node&&operations[key][1]===k.toUpperCase())
+      if (!op || (node&&!node.path.includes('/')) || (picked.size&&!batchOps.includes(op))) return
+      if (!node && wall() && !selected && !picked.size) return
+      operate(op,node||items[index],!!picked.size&&!node)
+    }
     else if (k==='Escape') {
-      if (!$('nav').hidden) $('nav').hidden=true
+      if (picked.size) {picked.clear();paintSelection()}
+      else if (!nav.hidden&&host.clientWidth<960) nav.hidden=true
       else if ($('[data-act=cancel]')) renderDetail(active)
       else if (app.dataset.pane==='detail'&&(page||host.clientWidth<740)) app.dataset.pane='list'
       else if (!page&&!wall()) changeView('wall')
-      else if (query||hot) { query=''; hot=false; refresh() }
+      else if (query||state!=='all') { query=''; state='all'; refresh() }
       else { selected=false; $('#row'+index)?.setAttribute('aria-selected','false') }
       rows.focus()
     } else if (!page&&k.toLowerCase()==='v') changeView(wall()?'list':'wall')
@@ -703,7 +1084,8 @@ function mount(host, requestCore, standalone = false, bridge) {
     e.stopPropagation()
   }
   app.onpointerdown = e => {
-    if (!e.target.closest('nav,[data-act=menu]')) $('nav').hidden=true
+    if (!e.target.closest('.popup')) popup.hidden=true
+    if (host.clientWidth<960&&!e.target.closest('nav,[data-act=menu]')) nav.hidden=true
   }
   rows.onpointerdown = e => {
     if (!wall()||e.pointerType==='touch'||e.target.closest('[data-row]')) return
@@ -722,6 +1104,7 @@ function mount(host, requestCore, standalone = false, bridge) {
     frame=requestAnimationFrame(scale)
   })
   observer.observe(host)
+  observer.observe(rows)
   window.addEventListener('keydown',keyboard,true)
   navigation()
   status()
@@ -729,6 +1112,8 @@ function mount(host, requestCore, standalone = false, bridge) {
   return () => {
     disposed=true
     observer.disconnect()
+    cancelAnimationFrame(paintFrame)
+    clearTimeout(toastTimer)
     cancelAnimationFrame(frame)
     window.removeEventListener('keydown',keyboard,true)
     request?.abort()

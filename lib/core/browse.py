@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import memory as m
 import layout
 
-VERSION = "2.4"
-API = 1
+VERSION = "2.5.0"
+API = 2
 
 
 SECTIONS = ("trigger","cause","steps","verify","pitfall","scope")
@@ -29,7 +29,7 @@ def handbook(root,args):
             for (repo,task,topic),n in sorted(counts.items())])
     items = []
     for p in pages:
-        item = dict(id="KB-"+m.key(sorted(p["ids"])),project=p["repo"],task=p["task"],
+        item = dict(id=p.get("id","KB-"+m.key(sorted(p["ids"]))),project=p["repo"],task=p["task"],
                     sub=p["topic"],date=p["date"],title=p["title"],summary=p["summary"],count=p["count"])
         if args.action=="book-search":
             if any(getattr(args,k) not in (None,item[k]) for k in ("project","task","sub")):

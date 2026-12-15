@@ -16,10 +16,15 @@ window.__ModuleLoader__.load({
       if (!res.ok || !data.ok) throw Object.assign(Error(data.error), { core: data.core })
       return data
     }
+    let currentSession
+    function quote(text) {
+      const binding = currentSession?.getSnapshot()
+      return binding?.props?.inputActions?.insertQuote?.(text) === true
+    }
     function Panel() {
       const ref = React.useRef(null)
       const [page,setPage] = React.useState(0)
-      const bridge = React.useRef({ setPage })
+      const bridge = React.useRef({ setPage, quote })
       React.useEffect(() => mount(ref.current, request, false, bridge.current), [])
       const pages = Button && React.createElement('div', {
         slot:'pages', role:'group', 'aria-label':'AI 管家',
@@ -40,6 +45,10 @@ window.__ModuleLoader__.load({
         React.createElement('path', { d: icons.library }))
     }
     function apply(ctx) {
+      ctx.inject?.(['uiSession'], scoped => {
+        currentSession = scoped.uiSession.adapter.current
+        return () => { currentSession = undefined }
+      })
       ctx.inject?.(['shortcuts'], scoped => {
         scoped.effect(() => scoped.shortcuts.register({
           id: 'steward.open', label: () => '打开 AI 管家', aliases: ['steward', '经验库'],

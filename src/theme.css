@@ -325,13 +325,13 @@ kbd{padding:1px 4px;border:1px solid var(--line);border-radius:4px;font-size:11p
 button.tool{width:29px;height:29px;color:var(--soft);padding:0;flex:none}
 .filterbar{min-height:47px;padding:0 21px;background:var(--panel);border-bottom:1px solid var(--line);font-size:13px;gap:6px}
 .projects{overflow:auto;gap:2px;scrollbar-width:none}
-.projects button,.hot-filter,.query{white-space:nowrap;flex:none;color:var(--soft);padding:5px 10px}
-.hot-filter{margin-left:5px}
-.projects [aria-pressed=true],.hot-filter[aria-pressed=true]{color:var(--ink);background:var(--hover);font-weight:550}
+.projects button,.query{white-space:nowrap;flex:none;color:var(--soft);padding:5px 10px}
+
+.projects [aria-pressed=true]{color:var(--ink);background:var(--hover);font-weight:550}
 .query{color:var(--accent);overflow:hidden;max-width:23%;display:block;text-overflow:ellipsis}
 .sample{color:var(--mut);font-size:12px;white-space:nowrap}
 .spacer{flex:1}
-.asc{transform:scaleY(-1)}
+
 nav{position:absolute;top:100px;left:15px;z-index:5;max-height:calc(100% - 126px);width:min(290px,94%);overflow:auto;background:var(--panel);border-radius:14px;padding:10px;border:1px solid var(--edge);box-shadow:0 12px 40px #0002;font-size:13px}
 .treehead{color:var(--mut);padding-left:9px}
 .treehead button:first-of-type{margin-left:auto}
@@ -345,7 +345,7 @@ nav{position:absolute;top:100px;left:15px;z-index:5;max-height:calc(100% - 126px
 main{display:grid;min-height:0;flex:1}
 .rows{overflow:auto;min-height:0;outline:none}
 [data-view=wall] .rows{display:flex;cursor:grab}
-[data-view=wall] article,[data-view=list] .pod,[data-page="1"] :is(.projects,.hint,.hot-filter,.SegmentedControl-control,[data-act=menu]),[data-page="2"] :is(.projects,.hint,.hot-filter,.SegmentedControl-control,[data-act=menu]){display:none}
+[data-view=wall] article,[data-view=list] .pod,[data-page="1"] :is(.projects,.hint,.SegmentedControl-control,[data-act=menu]),[data-page="2"] :is(.projects,.hint,.SegmentedControl-control,[data-act=menu]){display:none}
 .board{display:grid;gap:23px 48px;padding:20px 24px;margin:auto;flex:none;align-items:start}
 .group{position:relative;display:flex;flex-direction:column;gap:11px;isolation:isolate}
 [data-g="0"]{--base:#ffcf49;--tone:#a65b02}
@@ -449,7 +449,7 @@ dialog input.SearchField-input{font-size:15px;color:var(--ink)}
 @keyframes appear{from{opacity:.4;transform:translateY(3px)}}
 @container(max-width:1020px){.command span,.hint{display:none}button.command{width:auto}.SegmentedControl-control{position:relative;left:auto;transform:none;margin-left:auto}[data-view=list] main{padding:10px;gap:10px}.part{display:block}.part h3{margin-bottom:4px}.content{padding:20px}.line{padding-inline:8px}}
 @container(max-width:820px){.command kbd{display:none}.pages{gap:2px}.pages button{padding:5px}.SegmentedControl-tab{padding-inline:9px}header{padding:0 12px;gap:6px}}
-@container(max-width:739px){header{flex-wrap:wrap;gap:6px;min-height:0;padding:9px 12px}.SegmentedControl-control{order:5;width:100%}.filterbar{padding:0 10px;gap:2px;min-height:40px}.projects button,.hot-filter{padding:5px 7px}.hot-filter svg{display:none}.logo{width:26px}.pages button{font-size:13px}.command kbd{display:none}nav{top:135px;max-height:calc(100% - 148px)}
+@container(max-width:739px){header{flex-wrap:wrap;gap:6px;min-height:0;padding:9px 12px}.SegmentedControl-control{order:5;width:100%}.filterbar{padding:0 10px;gap:2px;min-height:40px}.projects button{padding:5px 7px}.logo{width:26px}.pages button{font-size:13px}.command kbd{display:none}nav{top:135px;max-height:calc(100% - 148px)}
 [data-view=list] main{grid-template-columns:minmax(0,1fr);padding:8px}
 [data-pane=detail] .rows,[data-pane=list] article{display:none}
 .bar [data-act=back]{display:flex}.bar{padding:0 7px;gap:2px}
@@ -472,3 +472,57 @@ footer{padding:0 10px;gap:5px}.location svg{display:none}.location{max-width:100
 [data-page="1"] .filterbar,[data-page="2"] .filterbar{min-height:41px}
 [data-page="1"] .projects,[data-page="2"] .projects{display:none}
 @container(max-width:739px){.line{padding:9px 10px}.content h2{overflow-wrap:anywhere}.content .sticker{top:7px}}
+
+.workspace{display:flex;flex:1;min-height:0;position:relative}
+main{min-width:0;grid-template-columns:minmax(0,1fr)}
+nav{position:static;width:248px;flex:none;max-height:none;border:0;border-right:1px solid var(--line);border-radius:0;box-shadow:none;padding:10px 6px}
+.app:not([data-page="0"]) :is(nav,.states){display:none}
+.treehead{margin-bottom:8px;font-size:12px}
+.branch{gap:0;padding-left:calc(var(--depth)*9px)}
+.branch [data-folder]{gap:5px;padding-right:3px}
+.branch [data-more]{width:19px;flex:none;color:var(--mut)}
+.branch small{white-space:nowrap;color:var(--mut);font:11px var(--mono)}
+.branch span{min-width:0}
+.projects{flex:1}
+.projects button{padding-inline:4px}
+.projects button:last-child{color:var(--ink);font-weight:600}
+.filterbar .spacer{flex:0}
+.states,.ops,.batch{display:flex;align-items:center;gap:3px;flex:none}
+.states button,.ops button,.batch button{padding:5px 8px;white-space:nowrap;font-size:12px}
+.states [aria-pressed=true]{background:var(--hover);color:var(--accent);font-weight:600}
+.ops{flex-wrap:wrap;margin-bottom:14px}
+.ops button{border:1px solid var(--edge)}
+.ops button:first-child,.batch{color:var(--accent)}
+.ops kbd,.batch kbd{display:none}
+.batch{background:var(--panel);padding:6px 12px;border-top:1px solid var(--line);justify-content:center;flex-wrap:wrap}
+.popup,.toast{position:absolute;z-index:9;border:1px solid var(--line);background:var(--panel);box-shadow:0 6px 24px #0002;border-radius:12px;padding:7px;font-size:13px;max-height:95%;overflow:auto}
+.popup button{width:100%;padding:5px 10px;gap:22px;justify-content:space-between}
+.popup kbd{color:var(--mut)}
+.toast{bottom:56px;left:50%;transform:translateX(-50%);padding:10px 16px;color:var(--panel);background:var(--ink)}
+.toast button{display:inline;padding-inline:5px;color:inherit;text-decoration:underline}
+.editor{padding:22px;max-height:78%}
+.editor p{margin:6px 0;overflow-wrap:anywhere;color:var(--soft)}
+.editor input,.editor select{width:100%;border:1px solid var(--line);padding:8px;border-radius:7px;background:var(--panel);color:inherit;margin-top:8px;font:inherit}
+.editor option{padding:5px}
+em{font:500 11px/18px sans-serif;background:var(--hover);color:var(--accent);margin-right:5px;padding:2px 4px;border-radius:4px;vertical-align:1px}
+[data-row]{user-select:none}
+.virtual{position:relative;flex:1;overflow-anchor:none}
+.virtual .line{height:56px}
+.virtual section{padding:12px 16px}
+.virtual section>b,.card .meta span:first-child{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.virtual .card{margin-top:6px;height:155px;overflow:hidden}
+.virtual .card b,.virtual .card p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+@container(max-width:959px){nav{position:absolute;left:0;top:0;bottom:0;box-shadow:0 12px 24px #0002}}
+@container(max-width:625px){.filterbar{flex-wrap:wrap;padding:5px 9px}.states{order:6;width:100%;justify-content:center}.toast{width:max-content;max-width:94%}.projects{min-width:0}}
+
+@container(min-width:960px) and (max-width:1140px){nav{width:219px}.workspace main{padding-inline:9px;gap:9px}[data-view=list] main{grid-template-columns:minmax(240px,35%) minmax(0,1fr)}}
+
+[data-act=upgrades]{flex:none;padding:5px 8px;color:var(--accent);font-weight:550;background:var(--hover)}
+.upgrades{border-top:1px solid var(--line);background:var(--panel);padding:8px 22px 12px;max-height:42%;overflow:auto;font-size:13px}
+.upgrade-head,.upgrade-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.upgrade-row{padding:9px 0;border-top:1px solid var(--edge);overflow-wrap:anywhere}
+.upgrade-row ul{padding-left:18px;margin:3px 0 0;color:var(--soft)}
+.upgrade-row small{color:var(--mut);font-size:12px}
+.upgrade-row button{flex:none;padding:5px 10px;color:var(--accent);border:1px solid var(--edge)}
+@container(max-width:620px){footer{gap:4px;padding:0 7px}.upgrades{padding:7px 12px}.location{flex:1}}
+@container(max-width:460px){footer:has([data-act=upgrades]:not([hidden])) .location{display:none}}

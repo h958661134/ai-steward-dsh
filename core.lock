@@ -1,13 +1,13 @@
 {
-  "version": "2.4",
-  "sha": "456f6691ee18d03e7e39bbe4fc88342674d851e9",
-  "api": 1,
+  "version": "2.5.0",
+  "sha": "62fc52afa5ea9bb7ce2cbefcaed9d940d7c7ad70",
+  "api": 2,
   "reviewApi": 1,
   "compatible": {
-    "minVersion": "2.4",
+    "minVersion": "2.5.0",
     "api": [
-      1,
-      1
+      2,
+      2
     ],
     "reviewApi": [
       1,
@@ -15,12 +15,16 @@
     ]
   },
   "files": {
-    "browse.py": "8a85710620f53964208c70feb4a57932c80d5d6c8a547cca230b404a23377765",
-    "memory.py": "492d2aa6587fd5d250058eeda440518659d09da748cd2008a541b88f0421deb8",
+    "browse.py": "87d121212ac5928a9d8f9b55b46bc700325addd0a8865d62a4cedeaf7cdc58a4",
+    "memory.py": "34697b1ac75712898e9bb6e61710c569cf7d9d0a485564a587fe4eca884d9c04",
     "layout.py": "942b9d3277c7554e23a66ad5b3afd76b01bc6738d4e710e443de7aa17b4dab6d",
-    "steward.py": "483fb0052b8d6dd76d1656e4aba2c10b4c1e977d57e7415dfded5824de3745bc",
+    "steward.py": "ab1837b1a7704868a90f6410cf91df145ee7c38bf7e84f3abe467f632363eaea",
     "redact.py": "36c848501edee04f6d61c66f9b4a71d6f7d3bbac7aed6faf192d99e0df274b89",
-    "review.py": "bcf7ecc01eb7dc37005c5040717fe1117639f7c1253c9e708d43b9a981d7815b",
-    "curate.py": "772e6347725afb8690ea572ef95ee5b24ebbd3ffaf623eb0b9865ee9b920a66f"
+    "review.py": "3d2bf3c2f5b50335a81ac1576f1628474127154775c0bd4319a9e31c22f44e1b",
+    "curate.py": "bdecbfbebb83faea3c900e659d1544ef5064cc6b84783d264bcda59830a55c18",
+    "book_model.py": "2e2b99cb2a26ffa0e5f45bc1bcf987c6520101ca651c8e79921bd7bce3f6ae11",
+    "history.py": "2506c938131154eb8a3fa36a2848fcb065b9f45bc5259852a617a5c612426ce9",
+    "catalog.py": "6b35fd5bc266e4a3f69099d418d9b08f74023b159394edf08a286412ca268fe1",
+    "handbook.py": "a124a9e61f8617d1314df0782540bcc2efa54223c99fa63dbf9a7bbab70466be"
   }
 }

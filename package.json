@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-ai-steward",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "AI 管家 · 经验手册、待确认与白盒自评",
   "private": true,
   "type": "module",

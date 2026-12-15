@@ -23,17 +23,85 @@ const records = [
   return {id,project,task,sub,title,summary,count,trigger,cause,steps,verify,pitfall,scope,
     date:sources.at(-1).date,sources}
 })
+const historyStack = []
+for (const [i,r] of records.entries()) {
+  Object.assign(r, {
+    path:i>=10 ? '通用经验/'+r.task+'/'+r.sub : ['工程',r.project,r.task,r.sub].join('/'),
+    status:i===7?'outdated':i%3?'confirmed':'unconfirmed',
+    pinned:i===0, occurrences:r.count, updated:r.date, file:r.id+'.md'
+  })
+}
+if (location.hash==='#1000') {
+  for (let i=records.length;i<1000;i++) {
+    const r = records[i%12]
+    records.push({...r,id:'test'+i,title:r.title+' '+i,path:r.path+' '+Math.floor(i/12)})
+  }
+}
+const mockSteps=[
+  {id:'catalog',kind:'script',title:'为旧版手册补齐目录和状态',est:'12 页'},
+  {id:'general',kind:'model',title:'从历史会话补提通用经验',est:'36 会话'}
+]
+let scriptApplied=false
+const mockUndo='0'.repeat(32)
 async function preview(action, args) {
-  const base = {root:'个人经验库 · 虚构样例',version:'2.4',ready:true,layout:'repo-first',total:records.length}
-  if (action==='tree') return {...base,groups:records.map(({project,task,sub})=>({project,task,sub,count:1}))}
+  if(action==='upgrade-check') return {ok:true,skill:'2.5.0',library:scriptApplied?'2.5.0':'2.4',
+    pending:location.hash==='#current'?[]:mockSteps.slice(scriptApplied?1:0)}
+  if(action==='upgrade-apply') {
+    const done=scriptApplied?[]:[{...mockSteps[0],backup:'样例库 / 备份 / 2.4'}]
+    scriptApplied=true
+    return {ok:true,done,remaining:[mockSteps[1]],undo:mockUndo}
+  }
+  if(action==='undo' && args.undo===mockUndo) {
+    scriptApplied=false
+    return {ok:true,changed:[],undo:mockUndo}
+  }
+  const base = {root:'个人经验库 · 虚构样例',version:'2.5.0',library:'fixture',ready:true,total:records.length}
   const entry = records.find(r=>r.id===args.id)
-  if (action==='detail') return {...base,entry}
+  if (action==='catalog') {
+    const nodes=[]
+    for (const r of records) {
+      let children=nodes, path=''
+      for (const name of r.path.split('/')) {
+        path=path ? path+'/'+name : name
+        let n=children.find(x=>x.path===path)
+        if (!n) {
+          n={name,path,count:0,unconfirmed:0,children:[]}
+          children.push(n)
+        }
+        n.count++
+        if (r.status==='unconfirmed') n.unconfirmed++
+        children=n.children
+      }
+    }
+    return {...base,nodes}
+  }
+  if (action==='pages') {
+    const pages=records.filter(r=>(!args.status || (args.status==='pinned'?r.pinned:r.status===args.status)) &&
+      (args.q||'').toLowerCase().split(/\s+/).every(w=>Object.values(r).join(' ').toLowerCase().includes(w)))
+      .sort((a,b)=>b.pinned-a.pinned||b.count-a.count||b.date.localeCompare(a.date))
+    return {...base,pages:pages.slice(args.offset,args.offset+args.limit),total:pages.length}
+  }
+  if (action==='show') return {...base,entry}
   if (action==='source') {
     const s = entry.sources.find(r=>r.id===args.record)
     if (!s) throw Error('NOT_FOUND')
     return {...base,entry:{...s,body:entry.trigger+entry.cause+entry.summary,evidence:[entry.verify]}}
   }
-  const {text,...filter} = args
-  return {...base,items:records.filter(r=>Object.entries(filter).every(([k,v])=>r[k]===v) &&
-    text.toLowerCase().split(/\s+/).every(w=>Object.values(r).join(' ').toLowerCase().includes(w)))}
+  if (action==='open') throw Error('预览样例没有本地文件')
+  if (action==='undo') {
+    if (!historyStack.length) throw Error('没有可撤销的操作')
+    records.splice(0,records.length,...historyStack.pop())
+    return {}
+  }
+  historyStack.push(structuredClone(records))
+  if (action==='move') entry.path=args.to
+  if (action==='rename') entry.title=args.title
+  if (action==='pin') entry.pinned=!args.off
+  if (action==='mark') entry.status=args.status
+  if (action==='merge') entry.pending=records.find(r=>r.id===args.into).pending=true
+  if (action.startsWith('folder-')) {
+    const target=args.into||args.path.slice(0,args.path.lastIndexOf('/')+1)+args.to
+    for (const r of records) if (within(r.path,args.path)) r.path=target+r.path.slice(args.path.length)
+  }
+  return {undo:historyStack.length}
 }

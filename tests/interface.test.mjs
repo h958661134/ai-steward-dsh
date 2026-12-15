@@ -83,3 +83,21 @@ test('底栏区分技能、内置及不兼容回退', () => {
   assert.equal(context.coreStatus({version:'2.4',source:'bundled',incompatible:'2.1'}),
     '核心 2.4 · 插件内置（已装版本不兼容：2.1）')
 })
+
+test('升级白名单限制检查与脚本执行，保留模型步骤和备份回执', async () => {
+  const {command,validateCatalog}=await import('../lib/catalog.js')
+  const library='a'.repeat(32)
+  assert.deepEqual(command('upgrade-check',{library}),['upgrade','--check'])
+  assert.deepEqual(command('upgrade-apply',{library}),['upgrade','--apply'])
+  for(const input of [{},{library,root:'other'},{library,kind:'model'},{library,command:'--apply'}]) {
+    assert.throws(()=>command('upgrade-apply',input),/INVALID_INPUT/)
+  }
+  const script={id:'catalog',title:'补目录',kind:'script',est:'12 页'}
+  const model={id:'general',title:'补通用经验',kind:'model',est:'36 会话'}
+  const check={ok:true,skill:'2.5.0',library:'2.4',pending:[script,model]}
+  const applied={ok:true,done:[{...script,backup:'备份/示例'}],remaining:[model]}
+  assert.deepEqual(validateCatalog('upgrade-check',check),check)
+  assert.deepEqual(validateCatalog('upgrade-apply',applied),applied)
+  assert.throws(()=>validateCatalog('upgrade-check',{...check,pending:[{...script,kind:'shell'}]}),/BAD_RESPONSE/)
+  assert.throws(()=>validateCatalog('upgrade-apply',{...applied,done:[model]}),/BAD_RESPONSE/)
+})
